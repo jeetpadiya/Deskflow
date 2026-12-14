@@ -31,6 +31,7 @@ export interface ServiceItem {
   durationMinutes: number;
   bufferMinutes: number;
   price: number;
+  depositAmount?: number;
   isActive: boolean;
 }
 
@@ -41,16 +42,42 @@ export type AppointmentStatus =
   | "cancelled"
   | "no_show";
 
+export interface PopulatedServiceRef {
+  _id: string;
+  name: string;
+  durationMinutes: number;
+  price: number;
+}
+
+export interface StaffItem {
+  _id: string;
+  businessId: string;
+  name: string;
+  roleTitle?: string;
+  email?: string;
+  serviceIds: string[];
+  isActive: boolean;
+}
+
+export interface PopulatedStaffRef {
+  _id: string;
+  name: string;
+  roleTitle?: string;
+}
+
 export interface AppointmentItem {
   _id: string;
   businessId: string;
-  serviceId: string;
+  serviceId: string | PopulatedServiceRef;
+  staffId?: string | PopulatedStaffRef;
   customerName: string;
   customerEmail: string;
   customerPhone: string;
   startTime: string;
   endTime: string;
   status: AppointmentStatus;
+  paymentStatus?: "none" | "pending" | "paid" | "refunded";
+  depositAmount?: number;
   notes?: string;
 }
 

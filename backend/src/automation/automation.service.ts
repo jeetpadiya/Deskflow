@@ -143,13 +143,26 @@ export class AutomationService {
     business: BusinessDocument,
     event: AutomationEvent,
   ): string | undefined {
+    const base =
+      this.configService.get<string>('N8N_WEBHOOK_BASE_URL') ??
+      'http://localhost:5678/webhook';
+
     switch (event) {
       case 'lead.created':
-        return business.n8nWebhooks?.leadCreatedUrl;
+        return (
+          business.n8nWebhooks?.leadCreatedUrl ||
+          `${base}/deskflow-lead-created`
+        );
       case 'appointment.booked':
-        return business.n8nWebhooks?.appointmentBookedUrl;
+        return (
+          business.n8nWebhooks?.appointmentBookedUrl ||
+          `${base}/deskflow-appointment-booked`
+        );
       case 'appointment.status_changed':
-        return business.n8nWebhooks?.appointmentStatusChangedUrl;
+        return (
+          business.n8nWebhooks?.appointmentStatusChangedUrl ||
+          `${base}/deskflow-status`
+        );
     }
   }
 }

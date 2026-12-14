@@ -32,15 +32,29 @@ import {
 import { Navbar } from "@/components/landing/navbar";
 import { ScrollReveal, TaglineReveal } from "@/components/landing/reveal";
 import { TrialDialog } from "@/components/landing/trial-dialog";
+import { apiFetch } from "@/lib/api";
 
 const BENEFIT_ICONS = [CalendarCheck, Clock, Lightning, GitBranch];
 
 export function LandingPage() {
   const [trialOpen, setTrialOpen] = React.useState(false);
+  const [signedIn, setSignedIn] = React.useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    apiFetch("/api/auth/profile")
+      .then(() => {
+        if (active) setSignedIn(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#000000] text-white">
-      <Navbar onStartTrial={() => setTrialOpen(true)} />
+      <Navbar onStartTrial={() => setTrialOpen(true)} signedIn={signedIn} />
 
       <main id="main-content" className="flex flex-col">
         {/* 1. Above the fold Hero */}
@@ -64,10 +78,19 @@ export function LandingPage() {
             </p>
 
             <div className="flex flex-wrap items-center gap-4">
-              <Button size="md" onClick={() => setTrialOpen(true)}>
-                <span>{HERO_COPY.ctaLabel}</span>
-                <ArrowRight size={16} weight="bold" />
-              </Button>
+              {signedIn ? (
+                <Button asChild size="md">
+                  <Link href="/dashboard">
+                    <span>Go to dashboard</span>
+                    <ArrowRight size={16} weight="bold" />
+                  </Link>
+                </Button>
+              ) : (
+                <Button size="md" onClick={() => setTrialOpen(true)}>
+                  <span>{HERO_COPY.ctaLabel}</span>
+                  <ArrowRight size={16} weight="bold" />
+                </Button>
+              )}
               <span className="caption-2 text-[#9B9B9B]">
                 {HERO_COPY.proofLine}
               </span>

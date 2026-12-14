@@ -15,9 +15,10 @@ const NAV_ITEMS = [
 
 interface NavbarProps {
   onStartTrial: () => void;
+  signedIn?: boolean;
 }
 
-export function Navbar({ onStartTrial }: NavbarProps) {
+export function Navbar({ onStartTrial, signedIn = false }: NavbarProps) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [activeId, setActiveId] = React.useState<string>("benefits");
 
@@ -94,9 +95,15 @@ export function Navbar({ onStartTrial }: NavbarProps) {
           </ul>
 
           <div className="hidden md:block">
-            <Button size="sm" onClick={onStartTrial}>
-              Start free trial
-            </Button>
+            {signedIn ? (
+              <Button asChild size="sm">
+                <Link href="/dashboard">Dashboard</Link>
+              </Button>
+            ) : (
+              <Button size="sm" onClick={onStartTrial}>
+                Start free trial
+              </Button>
+            )}
           </div>
 
           <button
@@ -165,16 +172,24 @@ export function Navbar({ onStartTrial }: NavbarProps) {
           })}
         </ul>
 
-        <Button
-          size="md"
-          className="w-full"
-          onClick={() => {
-            setMenuOpen(false);
-            onStartTrial();
-          }}
-        >
-          Start free trial
-        </Button>
+        {signedIn ? (
+          <Button asChild size="md" className="w-full">
+            <Link href="/dashboard" onClick={() => setMenuOpen(false)}>
+              Dashboard
+            </Link>
+          </Button>
+        ) : (
+          <Button
+            size="md"
+            className="w-full"
+            onClick={() => {
+              setMenuOpen(false);
+              onStartTrial();
+            }}
+          >
+            Start free trial
+          </Button>
+        )}
       </div>
     </>
   );

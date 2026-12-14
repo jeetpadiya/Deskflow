@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import Script from "next/script";
 import { toast } from "sonner";
 import {
   CalendarBlank,
@@ -16,12 +17,42 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api";
-import type { Business, ServiceItem } from "@/lib/types";
+import type { Business, ServiceItem, StaffItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface SlotItem {
   startTime: string;
   endTime: string;
+}
+
+interface RazorpaySuccessResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface CreateBookingResponse {
+  manageToken?: string;
+  paymentRequired?: boolean;
+  appointment?: {
+    _id: string;
+  };
+  razorpay?: {
+    keyId: string;
+    orderId: string;
+    amount: number;
+    currency: string;
+    businessName: string;
+    serviceName: string;
+  };
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+    };
+  }
 }
 
 function PublicBookingContent() {
@@ -30,12 +61,17 @@ function PublicBookingContent() {
 
   const [business, setBusiness] = React.useState<Business | null>(null);
   const [services, setServices] = React.useState<ServiceItem[]>([]);
+  const [staffList, setStaffList] = React.useState<StaffItem[]>([]);
   const [selectedServiceId, setSelectedServiceId] = React.useState("");
-  const [dateStr, setDateStr] = React.useState(() =>
-    new Date().toISOString().slice(0, 10),
+  const [selectedStaffId, setSelectedStaffId] = React.useState("");
+  const todayStr = React.useMemo(
+    () => new Date().toISOString().slice(0, 10),
+    [],
   );
+  const [dateStr, setDateStr] = React.useState(todayStr);
   const [slots, setSlots] = React.useState<SlotItem[]>([]);
   const [selectedSlot, setSelectedSlot] = React.useState("");
+  const [refreshTick, setRefreshTick] = React.useState(0);
 
   const [customerName, setCustomerName] = React.useState("");
   const [customerEmail, setCustomerEmail] = React.useState("");
@@ -45,7 +81,9 @@ function PublicBookingContent() {
   const [loadingPage, setLoadingPage] = React.useState(true);
   const [loadingSlots, setLoadingSlots] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
-  const [confirmed, setConfirmed] = React.useState(false);
+  const [confirmedToken, setConfirmedToken] = React.useState<string | null>(
+    null,
+  );
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -56,12 +94,14 @@ function PublicBookingContent() {
         const biz = await apiFetch<Business>(
           `/api/businesses/slug/${businessSlug}`,
         );
-        const svcList = await apiFetch<ServiceItem[]>(
-          `/api/services?businessId=${biz._id}`,
-        );
+        const [svcList, staffData] = await Promise.all([
+          apiFetch<ServiceItem[]>(`/api/services?businessId=${biz._id}`),
+          apiFetch<StaffItem[]>(`/api/staff?businessId=${biz._id}`),
+        ]);
         if (!active) return;
         setBusiness(biz);
         setServices(svcList);
+        setStaffList(staffData);
         if (svcList[0]) {
           setSelectedServiceId(svcList[0]._id);
         }
@@ -89,8 +129,9 @@ function PublicBookingContent() {
     async function loadAvailability() {
       setLoadingSlots(true);
       try {
+        const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : "";
         const openSlots = await apiFetch<SlotItem[]>(
-          `/api/appointments/availability?businessId=${business!._id}&serviceId=${selectedServiceId}&date=${dateStr}`,
+          `/api/appointments/availability?businessId=${business!._id}&serviceId=${selectedServiceId}&date=${dateStr}${staffQuery}`,
         );
         if (!active) return;
         setSlots(openSlots);
@@ -106,7 +147,7 @@ function PublicBookingContent() {
     return () => {
       active = false;
     };
-  }, [business, selectedServiceId, dateStr]);
+  }, [business, selectedServiceId, selectedStaffId, dateStr, refreshTick]);
 
   async function handleBook(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -129,21 +170,78 @@ function PublicBookingContent() {
     setSubmitting(true);
 
     try {
-      await apiFetch("/api/appointments", {
-        method: "POST",
-        body: JSON.stringify({
-          businessId: business._id,
-          serviceId: selectedServiceId,
-          customerName: customerName.trim(),
-          customerEmail: customerEmail.trim(),
-          customerPhone: customerPhone.trim(),
-          startTime: selectedSlot,
-          notes: notes.trim() || undefined,
-        }),
-      });
-      setConfirmed(true);
+      const created = await apiFetch<CreateBookingResponse>(
+        "/api/appointments",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            businessId: business._id,
+            serviceId: selectedServiceId,
+            staffId: selectedStaffId || undefined,
+            customerName: customerName.trim(),
+            customerEmail: customerEmail.trim(),
+            customerPhone: customerPhone.trim(),
+            startTime: selectedSlot,
+            notes: notes.trim() || undefined,
+          }),
+        },
+      );
+
+      if (created.paymentRequired && created.razorpay && created.appointment) {
+        if (!window.Razorpay) {
+          setError(
+            "Payment checkout is still loading. Please try again in a moment.",
+          );
+          return;
+        }
+
+        const rzp = new window.Razorpay({
+          key: created.razorpay.keyId,
+          amount: created.razorpay.amount,
+          currency: created.razorpay.currency,
+          name: created.razorpay.businessName,
+          description: `Deposit for ${created.razorpay.serviceName}`,
+          order_id: created.razorpay.orderId,
+          prefill: {
+            name: customerName.trim(),
+            email: customerEmail.trim(),
+            contact: customerPhone.trim(),
+          },
+          handler: async (response: RazorpaySuccessResponse) => {
+            try {
+              await apiFetch("/api/appointments/verify-payment", {
+                method: "POST",
+                body: JSON.stringify({
+                  appointmentId: created.appointment!._id,
+                  razorpayOrderId: response.razorpay_order_id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                  razorpaySignature: response.razorpay_signature,
+                }),
+              });
+              setConfirmedToken(created.manageToken ?? "confirmed");
+              setRefreshTick((t) => t + 1);
+              toast.success("Deposit paid and appointment confirmed.");
+            } catch (verifyErr) {
+              setError(
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : "Payment verification failed.",
+              );
+            }
+          },
+          theme: {
+            color: "#181818",
+          },
+        });
+        rzp.open();
+        return;
+      }
+
+      setConfirmedToken(created.manageToken ?? "confirmed");
+      setRefreshTick((t) => t + 1);
       toast.success("Appointment confirmed.");
     } catch (err) {
+      setRefreshTick((t) => t + 1);
       setError(
         err instanceof Error ? err.message : "Could not complete booking.",
       );
@@ -182,6 +280,10 @@ function PublicBookingContent() {
       id="main-content"
       className="mx-auto flex min-h-screen w-full max-w-[960px] flex-col gap-8 px-4 py-12 text-white"
     >
+      <Script
+        src="https://checkout.razorpay.com/v1/checkout.js"
+        strategy="afterInteractive"
+      />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
@@ -204,7 +306,7 @@ function PublicBookingContent() {
         </div>
       </div>
 
-      {confirmed ? (
+      {confirmedToken ? (
         <Card className="flex flex-col items-start gap-4 p-8">
           <div className="flex items-center gap-2 text-white">
             <CheckCircle size={24} weight="bold" />
@@ -217,19 +319,28 @@ function PublicBookingContent() {
             </span>
             . A confirmation message will arrive shortly.
           </p>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              setConfirmed(false);
-              setCustomerName("");
-              setCustomerEmail("");
-              setCustomerPhone("");
-              setNotes("");
-            }}
-          >
-            Book another visit
-          </Button>
+          <div className="flex flex-wrap gap-3">
+            {confirmedToken !== "confirmed" && (
+              <Button asChild size="sm">
+                <Link href={`/manage/${confirmedToken}`}>
+                  Reschedule or cancel
+                </Link>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setConfirmedToken(null);
+                setCustomerName("");
+                setCustomerEmail("");
+                setCustomerPhone("");
+                setNotes("");
+              }}
+            >
+              Book another visit
+            </Button>
+          </div>
         </Card>
       ) : services.length === 0 ? (
         <Card className="p-8 text-center">
@@ -262,13 +373,16 @@ function PublicBookingContent() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="title-4 text-white">{svc.name}</span>
                         <span className="caption-3 font-mono text-white">
-                          ${svc.price}
+                          ₹{svc.price}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 text-[#9B9B9B]">
                         <Clock size={14} weight="bold" />
                         <span className="caption-5 font-mono">
                           {svc.durationMinutes} min
+                          {(svc.depositAmount ?? 0) > 0
+                            ? ` · ₹${svc.depositAmount} deposit`
+                            : ""}
                         </span>
                       </div>
                     </button>
@@ -283,6 +397,43 @@ function PublicBookingContent() {
               noValidate
               className="flex flex-col gap-4 lg:col-span-7"
             >
+              {staffList.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <span className="caption-3 text-[#9B9B9B]">
+                    Choose specialist
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStaffId("")}
+                      className={cn(
+                        "caption-4 rounded-lg border px-3 py-2 transition-colors duration-300 cursor-pointer",
+                        selectedStaffId === ""
+                          ? "border-white bg-white text-black"
+                          : "border-[#313131] bg-[#1F1F1F] text-white hover:bg-[#272727]",
+                      )}
+                    >
+                      Any available
+                    </button>
+                    {staffList.map((member) => (
+                      <button
+                        key={member._id}
+                        type="button"
+                        onClick={() => setSelectedStaffId(member._id)}
+                        className={cn(
+                          "caption-4 rounded-lg border px-3 py-2 transition-colors duration-300 cursor-pointer",
+                          selectedStaffId === member._id
+                            ? "border-white bg-white text-black"
+                            : "border-[#313131] bg-[#1F1F1F] text-white hover:bg-[#272727]",
+                        )}
+                      >
+                        {member.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-col gap-2">
                 <label htmlFor="book-date" className="caption-3 text-[#9B9B9B]">
                   2. Choose date
@@ -290,6 +441,7 @@ function PublicBookingContent() {
                 <Input
                   id="book-date"
                   type="date"
+                  min={todayStr}
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
                 />
@@ -308,10 +460,22 @@ function PublicBookingContent() {
                     <div className="h-10 animate-pulse rounded-lg bg-[#272727]" />
                   </div>
                 ) : slots.length === 0 ? (
-                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-4 text-center">
+                  <div className="flex flex-col items-center gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4 text-center">
                     <p className="body-6 text-[#9B9B9B]">
-                      No open slots on this date. Pick another day.
+                      No open slots left on this date.
                     </p>
+                    <Button
+                      type="button"
+                      size="xsm"
+                      variant="secondary"
+                      onClick={() => {
+                        const base = new Date(`${dateStr}T00:00:00.000Z`);
+                        base.setUTCDate(base.getUTCDate() + 1);
+                        setDateStr(base.toISOString().slice(0, 10));
+                      }}
+                    >
+                      Check next day
+                    </Button>
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">

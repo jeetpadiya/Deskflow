@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { ApiError, apiFetch } from "@/lib/api";
 import type {
   AppointmentItem,
@@ -27,16 +28,24 @@ import type {
   LeadItem,
   LeadStatus,
   ServiceItem,
+  StaffItem,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type TabId = "overview" | "appointments" | "leads" | "services" | "automations";
+type TabId =
+  | "overview"
+  | "appointments"
+  | "leads"
+  | "services"
+  | "staff"
+  | "automations";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "appointments", label: "Appointments" },
   { id: "leads", label: "Leads" },
   { id: "services", label: "Services" },
+  { id: "staff", label: "Staff" },
   { id: "automations", label: "Automations" },
 ];
 
@@ -47,9 +56,16 @@ export default function DashboardPage() {
 
   const [business, setBusiness] = React.useState<Business | null>(null);
   const [services, setServices] = React.useState<ServiceItem[]>([]);
+  const [staffList, setStaffList] = React.useState<StaffItem[]>([]);
   const [appointments, setAppointments] = React.useState<AppointmentItem[]>([]);
   const [leads, setLeads] = React.useState<LeadItem[]>([]);
   const [logs, setLogs] = React.useState<AutomationLogItem[]>([]);
+
+  // Filters & search
+  const [apptFilter, setApptFilter] = React.useState<AppointmentStatus | "all">("all");
+  const [apptSearch, setApptSearch] = React.useState("");
+  const [leadFilter, setLeadFilter] = React.useState<LeadStatus | "all">("all");
+  const [leadSearch, setLeadSearch] = React.useState("");
 
   // Business creation form
   const [bizName, setBizName] = React.useState("");
@@ -64,25 +80,31 @@ export default function DashboardPage() {
   const [svcDuration, setSvcDuration] = React.useState("30");
   const [svcBuffer, setSvcBuffer] = React.useState("10");
   const [svcPrice, setSvcPrice] = React.useState("75");
+  const [svcDeposit, setSvcDeposit] = React.useState("0");
   const [svcDesc, setSvcDesc] = React.useState("");
   const [creatingSvc, setCreatingSvc] = React.useState(false);
 
-  // Webhook settings form
-  const [leadWebhookUrl, setLeadWebhookUrl] = React.useState("");
-  const [bookedWebhookUrl, setBookedWebhookUrl] = React.useState("");
-  const [statusWebhookUrl, setStatusWebhookUrl] = React.useState("");
-  const [savingWebhooks, setSavingWebhooks] = React.useState(false);
+  // Staff creation form
+  const [staffName, setStaffName] = React.useState("");
+  const [staffRole, setStaffRole] = React.useState("");
+  const [staffEmail, setStaffEmail] = React.useState("");
+  const [creatingStaff, setCreatingStaff] = React.useState(false);
+
   const [testingWebhook, setTestingWebhook] = React.useState(false);
 
   const loadWorkspaceData = React.useCallback(async (selected: Business) => {
     const id = selected._id;
-    const [svcData, apptData, leadData, logData] = await Promise.all([
-      apiFetch<ServiceItem[]>(`/api/services?businessId=${id}`),
+    const [svcData, staffData, apptData, leadData, logData] = await Promise.all([
+      apiFetch<ServiceItem[]>(
+        `/api/services?businessId=${id}&includeInactive=true`,
+      ),
+      apiFetch<StaffItem[]>(`/api/staff?businessId=${id}&includeInactive=true`),
       apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
       apiFetch<LeadItem[]>(`/api/leads?businessId=${id}`),
       apiFetch<AutomationLogItem[]>(`/api/automation/logs?businessId=${id}`),
     ]);
     setServices(svcData);
+    setStaffList(staffData);
     setAppointments(apptData);
     setLeads(leadData);
     setLogs(logData);
@@ -98,11 +120,6 @@ export default function DashboardPage() {
         const first = businesses[0] ?? null;
         setBusiness(first);
         if (first) {
-          setLeadWebhookUrl(first.n8nWebhooks?.leadCreatedUrl ?? "");
-          setBookedWebhookUrl(first.n8nWebhooks?.appointmentBookedUrl ?? "");
-          setStatusWebhookUrl(
-            first.n8nWebhooks?.appointmentStatusChangedUrl ?? "",
-          );
           await loadWorkspaceData(first);
         }
       } catch (err) {
@@ -182,11 +199,13 @@ export default function DashboardPage() {
           durationMinutes: Number(svcDuration) || 30,
           bufferMinutes: Number(svcBuffer) || 0,
           price: Number(svcPrice) || 0,
+          depositAmount: Number(svcDeposit) || 0,
         }),
       });
       setServices((prev) => [...prev, created]);
       setSvcName("");
       setSvcDesc("");
+      setSvcDeposit("0");
       toast.success(`Service "${created.name}" added.`);
     } catch (err) {
       toast.error(
@@ -243,42 +262,105 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleSaveWebhooks(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!business) return;
-
-    setSavingWebhooks(true);
+  async function handleToggleService(svc: ServiceItem) {
     try {
-      const updated = await apiFetch<Business>(
-        `/api/businesses/${business._id}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            n8nWebhooks: {
-              leadCreatedUrl: leadWebhookUrl.trim() || undefined,
-              appointmentBookedUrl: bookedWebhookUrl.trim() || undefined,
-              appointmentStatusChangedUrl:
-                statusWebhookUrl.trim() || undefined,
-            },
-          }),
-        },
+      const updated = await apiFetch<ServiceItem>(`/api/services/${svc._id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: !svc.isActive }),
+      });
+      setServices((prev) =>
+        prev.map((item) => (item._id === svc._id ? updated : item)),
       );
-      setBusiness(updated);
-      toast.success("n8n webhook URLs saved.");
+      toast.success(
+        updated.isActive ? `${updated.name} activated.` : `${updated.name} paused.`,
+      );
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Failed to save webhook URLs.",
+        err instanceof Error ? err.message : "Failed to update service.",
+      );
+    }
+  }
+
+  async function handleDeleteService(id: string, name: string) {
+    try {
+      await apiFetch(`/api/services/${id}`, { method: "DELETE" });
+      setServices((prev) => prev.filter((item) => item._id !== id));
+      toast.success(`${name} deleted.`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete service.",
+      );
+    }
+  }
+
+  async function handleCreateStaff(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!business) return;
+    if (staffName.trim().length < 2) {
+      toast.error("Enter a staff member name.");
+      return;
+    }
+
+    setCreatingStaff(true);
+    try {
+      const created = await apiFetch<StaffItem>("/api/staff", {
+        method: "POST",
+        body: JSON.stringify({
+          businessId: business._id,
+          name: staffName.trim(),
+          roleTitle: staffRole.trim() || undefined,
+          email: staffEmail.trim() || undefined,
+        }),
+      });
+      setStaffList((prev) => [...prev, created]);
+      setStaffName("");
+      setStaffRole("");
+      setStaffEmail("");
+      toast.success(`${created.name} added to team.`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Unable to add staff member.",
       );
     } finally {
-      setSavingWebhooks(false);
+      setCreatingStaff(false);
+    }
+  }
+
+  async function handleToggleStaff(member: StaffItem) {
+    try {
+      const updated = await apiFetch<StaffItem>(`/api/staff/${member._id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: !member.isActive }),
+      });
+      setStaffList((prev) =>
+        prev.map((item) => (item._id === member._id ? updated : item)),
+      );
+      toast.success(
+        updated.isActive ? `${updated.name} activated.` : `${updated.name} paused.`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update staff.",
+      );
+    }
+  }
+
+  async function handleDeleteStaff(id: string, name: string) {
+    try {
+      await apiFetch(`/api/staff/${id}`, { method: "DELETE" });
+      setStaffList((prev) => prev.filter((item) => item._id !== id));
+      toast.success(`${name} removed.`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to remove staff.",
+      );
     }
   }
 
   async function handleSendTestWebhook() {
     if (!business) return;
     const targetUrl =
-      leadWebhookUrl.trim() ||
-      bookedWebhookUrl.trim() ||
+      business.n8nWebhooks?.leadCreatedUrl ||
       "http://localhost:5678/webhook/deskflow-lead-created";
 
     setTestingWebhook(true);
@@ -554,6 +636,12 @@ export default function DashboardPage() {
               </Card>
             </div>
 
+            <DashboardCharts
+              appointments={appointments}
+              leads={leads}
+              services={services}
+            />
+
             <Card className="p-6">
               <div className="flex flex-col gap-4">
                 <h2 className="heading-5 text-white">Share your customer links</h2>
@@ -598,145 +686,242 @@ export default function DashboardPage() {
         )}
 
         {/* Appointments Tab */}
-        {activeTab === "appointments" && (
-          <Card className="p-6">
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <h2 className="heading-5 text-white">Appointments</h2>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void loadWorkspaceData(business)}
-                >
-                  <ArrowClockwise size={14} weight="bold" />
-                  <span>Refresh</span>
-                </Button>
-              </div>
+        {activeTab === "appointments" && (() => {
+          const query = apptSearch.trim().toLowerCase();
+          const filteredAppts = appointments.filter((appt) => {
+            if (apptFilter !== "all" && appt.status !== apptFilter) return false;
+            if (!query) return true;
+            return (
+              appt.customerName.toLowerCase().includes(query) ||
+              appt.customerEmail.toLowerCase().includes(query) ||
+              appt.customerPhone.toLowerCase().includes(query)
+            );
+          });
 
-              {appointments.length === 0 ? (
-                <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
-                  <p className="title-3 text-white">No appointments yet</p>
-                  <p className="body-6 mt-1 text-[#9B9B9B]">
-                    Share /{business.slug}/book so customers can book open slots.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {appointments.map((appt) => (
-                    <div
-                      key={appt._id}
-                      className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+          return (
+            <Card className="p-6">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="heading-5 text-white">Appointments</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      placeholder="Search customer..."
+                      value={apptSearch}
+                      onChange={(e) => setApptSearch(e.target.value)}
+                      className="w-52"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void loadWorkspaceData(business)}
                     >
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-2">
-                          <span className="title-3 text-white">
-                            {appt.customerName}
-                          </span>
-                          <Badge className="font-mono">{appt.status}</Badge>
-                        </div>
-                        <span className="caption-2 text-[#9B9B9B]">
-                          {appt.customerEmail} · {appt.customerPhone}
-                        </span>
-                        <span className="caption-4 font-mono text-[#9B9B9B]">
-                          {new Date(appt.startTime).toLocaleString()}
-                        </span>
-                      </div>
+                      <ArrowClockwise size={14} weight="bold" />
+                      <span>Refresh</span>
+                    </Button>
+                  </div>
+                </div>
 
-                      <div className="flex flex-wrap gap-2">
-                        {(
-                          ["confirmed", "completed", "cancelled", "no_show"] as const
-                        ).map((nextStatus) => (
-                          <Button
-                            key={nextStatus}
-                            size="xsm"
-                            variant={
-                              appt.status === nextStatus ? "default" : "secondary"
-                            }
-                            onClick={() =>
-                              void handleAppointmentStatus(appt._id, nextStatus)
-                            }
-                          >
-                            {nextStatus.replace("_", " ")}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    ["all", "confirmed", "completed", "cancelled", "no_show"] as const
+                  ).map((statusOption) => (
+                    <Button
+                      key={statusOption}
+                      size="xsm"
+                      variant={apptFilter === statusOption ? "default" : "secondary"}
+                      onClick={() => setApptFilter(statusOption)}
+                    >
+                      {statusOption.replace("_", " ")}
+                    </Button>
                   ))}
                 </div>
-              )}
-            </div>
-          </Card>
-        )}
+
+                {filteredAppts.length === 0 ? (
+                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                    <p className="title-3 text-white">No matching appointments</p>
+                    <p className="body-6 mt-1 text-[#9B9B9B]">
+                      Share /{business.slug}/book so customers can book open slots.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {filteredAppts.map((appt) => {
+                      const serviceObj =
+                        typeof appt.serviceId === "object" && appt.serviceId !== null
+                          ? appt.serviceId
+                          : null;
+                      const staffObj =
+                        typeof appt.staffId === "object" && appt.staffId !== null
+                          ? appt.staffId
+                          : null;
+                      return (
+                        <div
+                          key={appt._id}
+                          className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                        >
+                          <div className="flex flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="title-3 text-white">
+                                {appt.customerName}
+                              </span>
+                              {serviceObj && (
+                                <Badge>
+                                  {serviceObj.name} · ${serviceObj.price}
+                                </Badge>
+                              )}
+                              {staffObj && <Badge>{staffObj.name}</Badge>}
+                              <Badge className="font-mono">{appt.status}</Badge>
+                              {appt.paymentStatus &&
+                                appt.paymentStatus !== "none" && (
+                                  <Badge className="font-mono">
+                                    {appt.paymentStatus}
+                                  </Badge>
+                                )}
+                            </div>
+                            <span className="caption-2 text-[#9B9B9B]">
+                              {appt.customerEmail} · {appt.customerPhone}
+                            </span>
+                            <span className="caption-4 font-mono text-[#9B9B9B]">
+                              {new Date(appt.startTime).toLocaleString()}
+                            </span>
+                            {appt.notes && (
+                              <p className="body-6 text-white">{appt.notes}</p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            {(
+                              ["confirmed", "completed", "cancelled", "no_show"] as const
+                            ).map((nextStatus) => (
+                              <Button
+                                key={nextStatus}
+                                size="xsm"
+                                variant={
+                                  appt.status === nextStatus ? "default" : "secondary"
+                                }
+                                onClick={() =>
+                                  void handleAppointmentStatus(appt._id, nextStatus)
+                                }
+                              >
+                                {nextStatus.replace("_", " ")}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </Card>
+          );
+        })()}
 
         {/* Leads Tab */}
-        {activeTab === "leads" && (
-          <Card className="p-6">
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <h2 className="heading-5 text-white">Leads pipeline</h2>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void loadWorkspaceData(business)}
-                >
-                  <ArrowClockwise size={14} weight="bold" />
-                  <span>Refresh</span>
-                </Button>
-              </div>
+        {activeTab === "leads" && (() => {
+          const query = leadSearch.trim().toLowerCase();
+          const filteredLeads = leads.filter((lead) => {
+            if (leadFilter !== "all" && lead.status !== leadFilter) return false;
+            if (!query) return true;
+            return (
+              lead.name.toLowerCase().includes(query) ||
+              (lead.email?.toLowerCase().includes(query) ?? false) ||
+              (lead.phone?.toLowerCase().includes(query) ?? false)
+            );
+          });
 
-              {leads.length === 0 ? (
-                <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
-                  <p className="title-3 text-white">No leads captured yet</p>
-                  <p className="body-6 mt-1 text-[#9B9B9B]">
-                    Share /{business.slug}/contact to capture inquiries and trigger n8n.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {leads.map((lead) => (
-                    <div
-                      key={lead._id}
-                      className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+          return (
+            <Card className="p-6">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="heading-5 text-white">Leads pipeline</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      placeholder="Search lead..."
+                      value={leadSearch}
+                      onChange={(e) => setLeadSearch(e.target.value)}
+                      className="w-52"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void loadWorkspaceData(business)}
                     >
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-2">
-                          <span className="title-3 text-white">{lead.name}</span>
-                          <Badge className="font-mono">{lead.source}</Badge>
-                          <Badge className="font-mono">{lead.status}</Badge>
-                        </div>
-                        <span className="caption-2 text-[#9B9B9B]">
-                          {lead.email ?? "No email"} · {lead.phone ?? "No phone"}
-                        </span>
-                        {lead.message && (
-                          <p className="body-6 text-white">{lead.message}</p>
-                        )}
-                      </div>
+                      <ArrowClockwise size={14} weight="bold" />
+                      <span>Refresh</span>
+                    </Button>
+                  </div>
+                </div>
 
-                      <div className="flex flex-wrap gap-2">
-                        {(
-                          ["new", "contacted", "qualified", "booked", "lost"] as const
-                        ).map((nextStatus) => (
-                          <Button
-                            key={nextStatus}
-                            size="xsm"
-                            variant={
-                              lead.status === nextStatus ? "default" : "secondary"
-                            }
-                            onClick={() =>
-                              void handleLeadStatus(lead._id, nextStatus)
-                            }
-                          >
-                            {nextStatus}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    ["all", "new", "contacted", "qualified", "booked", "lost"] as const
+                  ).map((statusOption) => (
+                    <Button
+                      key={statusOption}
+                      size="xsm"
+                      variant={leadFilter === statusOption ? "default" : "secondary"}
+                      onClick={() => setLeadFilter(statusOption)}
+                    >
+                      {statusOption}
+                    </Button>
                   ))}
                 </div>
-              )}
-            </div>
-          </Card>
-        )}
+
+                {filteredLeads.length === 0 ? (
+                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                    <p className="title-3 text-white">No matching leads</p>
+                    <p className="body-6 mt-1 text-[#9B9B9B]">
+                      Share /{business.slug}/contact to capture inquiries and trigger n8n.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {filteredLeads.map((lead) => (
+                      <div
+                        key={lead._id}
+                        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                      >
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <span className="title-3 text-white">{lead.name}</span>
+                            <Badge className="font-mono">{lead.source}</Badge>
+                            <Badge className="font-mono">{lead.status}</Badge>
+                          </div>
+                          <span className="caption-2 text-[#9B9B9B]">
+                            {lead.email ?? "No email"} · {lead.phone ?? "No phone"}
+                          </span>
+                          {lead.message && (
+                            <p className="body-6 text-white">{lead.message}</p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            ["new", "contacted", "qualified", "booked", "lost"] as const
+                          ).map((nextStatus) => (
+                            <Button
+                              key={nextStatus}
+                              size="xsm"
+                              variant={
+                                lead.status === nextStatus ? "default" : "secondary"
+                              }
+                              onClick={() =>
+                                void handleLeadStatus(lead._id, nextStatus)
+                              }
+                            >
+                              {nextStatus}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Card>
+          );
+        })()}
 
         {/* Services Tab */}
         {activeTab === "services" && (
@@ -757,7 +942,7 @@ export default function DashboardPage() {
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="flex flex-col gap-2">
                     <label htmlFor="svc-dur" className="title-5 text-white">
                       Minutes
@@ -784,7 +969,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="flex flex-col gap-2">
                     <label htmlFor="svc-price" className="title-5 text-white">
-                      Price ($)
+                      Price (₹)
                     </label>
                     <Input
                       id="svc-price"
@@ -792,6 +977,18 @@ export default function DashboardPage() {
                       min={0}
                       value={svcPrice}
                       onChange={(e) => setSvcPrice(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="svc-dep" className="title-5 text-white">
+                      Deposit (₹)
+                    </label>
+                    <Input
+                      id="svc-dep"
+                      type="number"
+                      min={0}
+                      value={svcDeposit}
+                      onChange={(e) => setSvcDeposit(e.target.value)}
                     />
                   </div>
                 </div>
@@ -830,22 +1027,156 @@ export default function DashboardPage() {
                     {services.map((svc) => (
                       <div
                         key={svc._id}
-                        className="flex items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
                       >
                         <div className="flex flex-col gap-1">
-                          <span className="title-3 text-white">{svc.name}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="title-3 text-white">{svc.name}</span>
+                            <Badge className="font-mono">
+                              {svc.isActive ? "Active" : "Paused"}
+                            </Badge>
+                          </div>
                           {svc.description && (
                             <span className="caption-2 text-[#9B9B9B]">
                               {svc.description}
                             </span>
                           )}
                           <span className="caption-4 font-mono text-[#9B9B9B]">
-                            {svc.durationMinutes} min · {svc.bufferMinutes} min buffer
+                            {svc.durationMinutes} min · {svc.bufferMinutes} min buffer · ₹{svc.price}
+                            {(svc.depositAmount ?? 0) > 0
+                              ? ` · ₹${svc.depositAmount} deposit`
+                              : ""}
                           </span>
                         </div>
-                        <span className="title-2 font-mono text-white">
-                          ${svc.price}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="xsm"
+                            variant="secondary"
+                            onClick={() => void handleToggleService(svc)}
+                          >
+                            {svc.isActive ? "Pause" : "Activate"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xsm"
+                            variant="ghost"
+                            onClick={() => void handleDeleteService(svc._id, svc.name)}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* Staff Tab */}
+        {activeTab === "staff" && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <Card className="p-6 lg:col-span-5">
+              <form onSubmit={handleCreateStaff} className="flex flex-col gap-4">
+                <h2 className="heading-5 text-white">Add team member</h2>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="staff-name" className="title-4 text-white">
+                    Full name
+                  </label>
+                  <Input
+                    id="staff-name"
+                    placeholder="Dr. Elena Morales"
+                    value={staffName}
+                    onChange={(e) => setStaffName(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="staff-role" className="title-4 text-white">
+                    Role title
+                  </label>
+                  <Input
+                    id="staff-role"
+                    placeholder="Senior Dentist"
+                    value={staffRole}
+                    onChange={(e) => setStaffRole(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="staff-email" className="title-4 text-white">
+                    Email (optional)
+                  </label>
+                  <Input
+                    id="staff-email"
+                    type="email"
+                    placeholder="elena@harbordental.com"
+                    value={staffEmail}
+                    onChange={(e) => setStaffEmail(e.target.value)}
+                  />
+                </div>
+
+                <Button type="submit" size="md" disabled={creatingStaff}>
+                  <Plus size={16} weight="bold" />
+                  <span>{creatingStaff ? "Adding..." : "Add team member"}</span>
+                </Button>
+              </form>
+            </Card>
+
+            <Card className="p-6 lg:col-span-7">
+              <div className="flex flex-col gap-4">
+                <h2 className="heading-5 text-white">Team specialists</h2>
+                {staffList.length === 0 ? (
+                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                    <p className="title-3 text-white">No staff added yet</p>
+                    <p className="body-6 mt-1 text-[#9B9B9B]">
+                      Add specialists so multiple bookings can run at the same time.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {staffList.map((member) => (
+                      <div
+                        key={member._id}
+                        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                      >
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <span className="title-3 text-white">
+                              {member.name}
+                            </span>
+                            <Badge className="font-mono">
+                              {member.isActive ? "Active" : "Paused"}
+                            </Badge>
+                          </div>
+                          <span className="caption-2 text-[#9B9B9B]">
+                            {member.roleTitle ?? "Specialist"}
+                            {member.email ? ` · ${member.email}` : ""}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="xsm"
+                            variant="secondary"
+                            onClick={() => void handleToggleStaff(member)}
+                          >
+                            {member.isActive ? "Pause" : "Activate"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xsm"
+                            variant="ghost"
+                            onClick={() =>
+                              void handleDeleteStaff(member._id, member.name)
+                            }
+                          >
+                            Delete
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -859,49 +1190,54 @@ export default function DashboardPage() {
         {activeTab === "automations" && (
           <div className="grid gap-6 lg:grid-cols-12">
             <Card className="p-6 lg:col-span-5">
-              <form onSubmit={handleSaveWebhooks} className="flex flex-col gap-4">
-                <h2 className="heading-5 text-white">n8n webhook URLs</h2>
-
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="wh-lead" className="title-4 text-white">
-                    lead.created URL
-                  </label>
-                  <Input
-                    id="wh-lead"
-                    placeholder="http://localhost:5678/webhook/deskflow-lead-created"
-                    value={leadWebhookUrl}
-                    onChange={(e) => setLeadWebhookUrl(e.target.value)}
-                  />
+              <div className="flex flex-col gap-5">
+                <div className="flex flex-col gap-1">
+                  <h2 className="heading-5 text-white">Active workflows</h2>
+                  <p className="body-6 text-[#9B9B9B]">
+                    Automations run automatically whenever a lead or booking is
+                    created.
+                  </p>
                 </div>
 
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="wh-booked" className="title-4 text-white">
-                    appointment.booked URL
-                  </label>
-                  <Input
-                    id="wh-booked"
-                    placeholder="http://localhost:5678/webhook/deskflow-appointment-booked"
-                    value={bookedWebhookUrl}
-                    onChange={(e) => setBookedWebhookUrl(e.target.value)}
-                  />
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="title-4 text-white">
+                        Instant lead follow up
+                      </span>
+                      <span className="caption-5 text-[#9B9B9B]">
+                        Triggers on new contact form inquiries
+                      </span>
+                    </div>
+                    <Badge>Active</Badge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="title-4 text-white">
+                        Booking confirmation
+                      </span>
+                      <span className="caption-5 text-[#9B9B9B]">
+                        Triggers when a customer books a slot
+                      </span>
+                    </div>
+                    <Badge>Active</Badge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="title-4 text-white">
+                        Visit status follow up
+                      </span>
+                      <span className="caption-5 text-[#9B9B9B]">
+                        Triggers when you mark completed or cancelled
+                      </span>
+                    </div>
+                    <Badge>Active</Badge>
+                  </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="wh-status" className="title-4 text-white">
-                    appointment.status_changed URL
-                  </label>
-                  <Input
-                    id="wh-status"
-                    placeholder="http://localhost:5678/webhook/deskflow-status"
-                    value={statusWebhookUrl}
-                    onChange={(e) => setStatusWebhookUrl(e.target.value)}
-                  />
-                </div>
-
-                <div className="flex flex-wrap gap-3 pt-2">
-                  <Button type="submit" size="sm" disabled={savingWebhooks}>
-                    {savingWebhooks ? "Saving..." : "Save URLs"}
-                  </Button>
+                <div className="pt-1">
                   <Button
                     type="button"
                     variant="secondary"
@@ -915,7 +1251,7 @@ export default function DashboardPage() {
                     </span>
                   </Button>
                 </div>
-              </form>
+              </div>
             </Card>
 
             <Card className="p-6 lg:col-span-7">

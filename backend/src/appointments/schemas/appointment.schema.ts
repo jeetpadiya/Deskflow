@@ -10,6 +10,8 @@ export type AppointmentStatus =
   | 'cancelled'
   | 'no_show';
 
+export type PaymentStatus = 'none' | 'pending' | 'paid' | 'refunded';
+
 @Schema({ timestamps: true })
 export class Appointment {
   @Prop({ type: Types.ObjectId, ref: 'Business', required: true, index: true })
@@ -17,6 +19,9 @@ export class Appointment {
 
   @Prop({ type: Types.ObjectId, ref: 'Service', required: true })
   serviceId: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Staff', required: false, index: true })
+  staffId?: Types.ObjectId;
 
   @Prop({ required: true, trim: true })
   customerName: string;
@@ -42,6 +47,25 @@ export class Appointment {
 
   @Prop({ trim: true })
   notes?: string;
+
+  @Prop({ unique: true, sparse: true, index: true })
+  manageToken?: string;
+
+  @Prop({
+    required: true,
+    enum: ['none', 'pending', 'paid', 'refunded'],
+    default: 'none',
+  })
+  paymentStatus: PaymentStatus;
+
+  @Prop({ required: true, min: 0, default: 0 })
+  depositAmount: number;
+
+  @Prop()
+  razorpayOrderId?: string;
+
+  @Prop()
+  razorpayPaymentId?: string;
 }
 
 export const AppointmentSchema = SchemaFactory.createForClass(Appointment);

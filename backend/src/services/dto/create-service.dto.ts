@@ -33,6 +33,11 @@ export class CreateServiceDto {
   price: number;
 
   @IsOptional()
+  @IsNumber()
+  @Min(0)
+  depositAmount?: number;
+
+  @IsOptional()
   @IsBoolean()
   isActive?: boolean;
 }

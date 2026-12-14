@@ -7,7 +7,11 @@ import { toast } from "sonner";
 import {
   ArrowClockwise,
   ArrowLeft,
+  ArrowSquareOut,
   CalendarCheck,
+  Copy,
+  Globe,
+  LinkSimple,
   ShieldCheck,
   SignOut,
   UserCircle,
@@ -15,6 +19,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import type { Business } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 interface ProfileUser {
   id: string;
@@ -24,11 +30,23 @@ interface ProfileUser {
   role: string;
 }
 
+type ProfileSection = "profile" | "booking" | "security";
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "DF";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export default function ProfilePage() {
   const router = useRouter();
   const [user, setUser] = React.useState<ProfileUser | null>(null);
+  const [business, setBusiness] = React.useState<Business | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [activeSection, setActiveSection] =
+    React.useState<ProfileSection>("profile");
 
   React.useEffect(() => {
     let active = true;
@@ -60,8 +78,15 @@ export default function ProfilePage() {
         }
 
         const data = (await res.json()) as { user: ProfileUser };
-        if (active) {
-          setUser(data.user);
+        if (!active) return;
+        setUser(data.user);
+
+        const bizRes = await fetch("/api/businesses", {
+          credentials: "include",
+        });
+        if (bizRes.ok && active) {
+          const businesses = (await bizRes.json()) as Business[];
+          setBusiness(businesses[0] ?? null);
         }
       } catch {
         if (active) {
@@ -94,7 +119,7 @@ export default function ProfilePage() {
       }
       const data = (await res.json()) as { user: ProfileUser };
       setUser(data.user);
-      toast.success("Access token rotated from refresh cookie.");
+      toast.success("Session token rotated.");
     } catch {
       toast.error("Unable to reach server to refresh session.");
     } finally {
@@ -111,108 +136,341 @@ export default function ProfilePage() {
     router.push("/login");
   }
 
-  return (
-    <main
-      id="main-content"
-      className="flex min-h-screen flex-col items-center justify-center bg-[#000000] px-4 py-12 text-white"
-    >
-      <div className="flex w-full max-w-lg flex-col gap-6">
-        <div className="flex items-center justify-between">
-          <Link
-            href={user ? "/dashboard" : "/"}
-            className="title-4 inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[#9B9B9B] transition-colors duration-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-          >
-            <ArrowLeft size={16} weight="bold" />
-            <span>{user ? "Back to dashboard" : "Back to home"}</span>
-          </Link>
-          <div className="flex items-center gap-2 text-white">
-            <CalendarCheck size={18} weight="bold" />
-            <span className="title-4">Deskflow</span>
+  function copyLink(path: string) {
+    const fullUrl = `${window.location.origin}${path}`;
+    void navigator.clipboard.writeText(fullUrl);
+    toast.success(`Copied ${fullUrl}`);
+  }
+
+  if (loading) {
+    return (
+      <main
+        id="main-content"
+        className="mx-auto flex min-h-screen w-full max-w-[1040px] flex-col gap-6 px-4 py-12 text-white"
+      >
+        <div className="h-8 w-44 animate-pulse rounded-lg bg-[#181818]" />
+        <div className="grid gap-6 md:grid-cols-12">
+          <div className="h-48 animate-pulse rounded-3xl bg-[#181818] md:col-span-4" />
+          <div className="h-80 animate-pulse rounded-3xl bg-[#181818] md:col-span-8" />
+        </div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main
+        id="main-content"
+        className="flex min-h-screen items-center justify-center bg-[#000000] px-4 py-12 text-white"
+      >
+        <Card className="flex max-w-md flex-col items-start gap-4 p-8">
+          <h1 className="heading-4 text-white">Sign in required</h1>
+          <p className="body-6 text-[#9B9B9B]">
+            Your session cookie is missing or expired. Sign in to view your
+            profile settings.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Button asChild size="md">
+              <Link href="/login">Sign in</Link>
+            </Button>
+            <Button asChild variant="secondary" size="md">
+              <Link href="/register">Create account</Link>
+            </Button>
           </div>
+        </Card>
+      </main>
+    );
+  }
+
+  const navItems: {
+    id: ProfileSection;
+    label: string;
+    icon: typeof UserCircle;
+  }[] = [
+    { id: "profile", label: "Profile", icon: UserCircle },
+    { id: "booking", label: "Booking links", icon: LinkSimple },
+    { id: "security", label: "Security", icon: ShieldCheck },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#000000] text-white">
+      <header className="mx-auto flex w-full max-w-[1040px] items-center justify-between px-4 py-6">
+        <Link
+          href="/dashboard"
+          className="title-4 inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[#9B9B9B] transition-colors duration-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        >
+          <ArrowLeft size={16} weight="bold" />
+          <span>Back to dashboard</span>
+        </Link>
+
+        <div className="flex items-center gap-2 text-white">
+          <CalendarCheck size={18} weight="bold" />
+          <span className="title-4">Deskflow</span>
+        </div>
+      </header>
+
+      <main
+        id="main-content"
+        className="mx-auto flex w-full max-w-[1040px] flex-col gap-8 px-4 pb-16"
+      >
+        <div className="flex flex-col gap-2">
+          <h1 className="heading-3 text-white">Profile settings</h1>
+          <p className="body-6 text-[#9B9B9B]">
+            Manage your account details, public booking links, and cookie
+            session.
+          </p>
         </div>
 
-        <Card className="p-6">
-          {loading ? (
-            <div className="flex flex-col gap-4" aria-label="Loading profile">
-              <div className="h-6 w-40 animate-pulse rounded-lg bg-[#272727]" />
-              <div className="h-20 w-full animate-pulse rounded-lg bg-[#272727]" />
-              <div className="h-10 w-32 animate-pulse rounded-lg bg-[#272727]" />
-            </div>
-          ) : !user ? (
-            <div className="flex flex-col items-start gap-4">
-              <h1 className="heading-4 text-white">Sign in required</h1>
-              <p className="body-6 text-[#9B9B9B]">
-                Your session cookie is missing or expired. Sign in to view your
-                profile.
-              </p>
-              <div className="flex flex-wrap gap-3">
-                <Button asChild size="md">
-                  <Link href="/login">Sign in</Link>
-                </Button>
-                <Button asChild variant="secondary" size="md">
-                  <Link href="/register">Create account</Link>
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#313131] bg-[#1F1F1F]">
-                    <UserCircle size={26} weight="bold" />
-                  </div>
-                  <div className="flex flex-col">
-                    <h1 className="heading-5 text-white">{user.name}</h1>
-                    <span className="caption-2 text-[#9B9B9B]">{user.email}</span>
-                  </div>
-                </div>
-                <Badge>
-                  <ShieldCheck size={14} weight="bold" />
-                  <span>HS256 cookie auth</span>
-                </Badge>
-              </div>
-
-              <div className="grid gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-1">
-                  <span className="caption-4 text-[#9B9B9B]">Business name</span>
-                  <span className="title-4 text-white">{user.businessName}</span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <span className="caption-4 text-[#9B9B9B]">Role</span>
-                  <span className="title-4 font-mono text-white">{user.role}</span>
-                </div>
-                <div className="flex flex-col gap-1 sm:col-span-2">
-                  <span className="caption-4 text-[#9B9B9B]">Account ID</span>
-                  <span className="caption-1 font-mono text-white">{user.id}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button asChild size="sm">
-                    <Link href="/dashboard">Open dashboard</Link>
-                  </Button>
-                  <Button
+        <div className="grid gap-6 md:grid-cols-12">
+          {/* Cal.com style settings sidebar */}
+          <aside className="md:col-span-4">
+            <Card className="flex flex-col gap-2 p-3">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
                     type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={refreshing}
-                    onClick={handleRefreshSession}
+                    onClick={() => setActiveSection(item.id)}
+                    className={cn(
+                      "title-4 flex items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
+                      active
+                        ? "bg-[#272727] text-white"
+                        : "text-[#9B9B9B] hover:bg-[#1F1F1F] hover:text-white",
+                    )}
                   >
-                    <ArrowClockwise size={16} weight="bold" />
-                    <span>{refreshing ? "Refreshing..." : "Refresh session"}</span>
-                  </Button>
-                </div>
+                    <Icon size={18} weight="bold" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
 
-                <Button type="button" variant="ghost" size="sm" onClick={handleLogout}>
+              <div className="pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-full justify-start"
+                  onClick={handleLogout}
+                >
                   <SignOut size={16} weight="bold" />
-                  <span>Log out</span>
+                  <span>Sign out</span>
                 </Button>
               </div>
-            </div>
-          )}
-        </Card>
-      </div>
-    </main>
+            </Card>
+          </aside>
+
+          {/* Main settings panel */}
+          <div className="flex flex-col gap-6 md:col-span-8">
+            {activeSection === "profile" && (
+              <Card className="p-6">
+                <div className="flex flex-col gap-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <div className="title-1 flex h-14 w-14 items-center justify-center rounded-full border border-[#313131] bg-[#1F1F1F] text-white">
+                        {getInitials(user.name)}
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <h2 className="heading-5 text-white">{user.name}</h2>
+                        <span className="body-6 text-[#9B9B9B]">
+                          {user.email}
+                        </span>
+                      </div>
+                    </div>
+
+                    <Badge className="font-mono">{user.role}</Badge>
+                  </div>
+
+                  <div className="grid gap-4 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <span className="caption-4 text-[#9B9B9B]">Full name</span>
+                      <span className="title-4 text-white">{user.name}</span>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <span className="caption-4 text-[#9B9B9B]">
+                        Email address
+                      </span>
+                      <span className="title-4 text-white">{user.email}</span>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <span className="caption-4 text-[#9B9B9B]">
+                        Workspace name
+                      </span>
+                      <span className="title-4 text-white">
+                        {business?.name ?? user.businessName}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <span className="caption-4 text-[#9B9B9B]">Timezone</span>
+                      <div className="flex items-center gap-2 text-white">
+                        <Globe size={14} weight="bold" className="text-[#9B9B9B]" />
+                        <span className="title-4 font-mono">
+                          {business?.timezone ?? "UTC"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="caption-2 text-[#9B9B9B]">
+                      Manage services, hours, and webhooks in your workspace.
+                    </span>
+                    <Button asChild size="sm">
+                      <Link href="/dashboard">Open dashboard</Link>
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {activeSection === "booking" && (
+              <Card className="p-6">
+                <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-1">
+                    <h2 className="heading-5 text-white">
+                      Public booking links
+                    </h2>
+                    <p className="body-6 text-[#9B9B9B]">
+                      Share these Cal.com style links so customers can book
+                      slots or request callbacks.
+                    </p>
+                  </div>
+
+                  {!business ? (
+                    <div className="flex flex-col items-start gap-3 rounded-xl border border-[#313131] bg-[#1F1F1F] p-5">
+                      <span className="title-3 text-white">
+                        No business workspace yet
+                      </span>
+                      <p className="body-6 text-[#9B9B9B]">
+                        Create your business workspace in the dashboard to
+                        generate your public booking link.
+                      </p>
+                      <Button asChild size="sm">
+                        <Link href="/dashboard">Create workspace</Link>
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4">
+                        <div className="flex flex-col gap-1">
+                          <span className="title-4 text-white">
+                            Appointment booking link
+                          </span>
+                          <span className="caption-1 font-mono text-[#9B9B9B]">
+                            /{business.slug}/book
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => copyLink(`/${business.slug}/book`)}
+                          >
+                            <Copy size={14} weight="bold" />
+                            <span>Copy</span>
+                          </Button>
+                          <Button asChild size="sm">
+                            <Link href={`/${business.slug}/book`}>
+                              <span>Open</span>
+                              <ArrowSquareOut size={14} weight="bold" />
+                            </Link>
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4">
+                        <div className="flex flex-col gap-1">
+                          <span className="title-4 text-white">
+                            Lead capture link
+                          </span>
+                          <span className="caption-1 font-mono text-[#9B9B9B]">
+                            /{business.slug}/contact
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              copyLink(`/${business.slug}/contact`)
+                            }
+                          >
+                            <Copy size={14} weight="bold" />
+                            <span>Copy</span>
+                          </Button>
+                          <Button asChild variant="secondary" size="sm">
+                            <Link href={`/${business.slug}/contact`}>
+                              <span>Open</span>
+                              <ArrowSquareOut size={14} weight="bold" />
+                            </Link>
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            )}
+
+            {activeSection === "security" && (
+              <Card className="p-6">
+                <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-1">
+                    <h2 className="heading-5 text-white">
+                      Session and security
+                    </h2>
+                    <p className="body-6 text-[#9B9B9B]">
+                      Your session uses HS256 signed httpOnly cookies with
+                      refresh token rotation.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4">
+                    <div className="flex flex-col gap-1">
+                      <span className="title-4 text-white">
+                        Active cookie session
+                      </span>
+                      <span className="caption-2 text-[#9B9B9B]">
+                        15 minute access token · 7 day rotating refresh token
+                      </span>
+                    </div>
+                    <Badge>
+                      <ShieldCheck size={14} weight="bold" />
+                      <span>Verified</span>
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={refreshing}
+                      onClick={handleRefreshSession}
+                    >
+                      <ArrowClockwise size={16} weight="bold" />
+                      <span>
+                        {refreshing ? "Rotating..." : "Rotate session token"}
+                      </span>
+                    </Button>
+
+                    <Button type="button" size="sm" onClick={handleLogout}>
+                      <SignOut size={16} weight="bold" />
+                      <span>Sign out</span>
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
   );
 }

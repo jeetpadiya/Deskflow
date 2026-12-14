@@ -1,0 +1,130 @@
+{
+  "name": "Deskflow - 03 Appointment Status Follow-Up",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "deskflow-status",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-status-changed",
+      "name": "Webhook (appointment.status_changed)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-completed",
+              "leftValue": "={{ $json.body.data.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-completed",
+      "name": "IF Completed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/api/automation/callbacks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "deskflow-n8n-callback-key"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"businessId\": $('Webhook (appointment.status_changed)').item.json.body.businessId,\n  \"event\": \"appointment.review_requested\",\n  \"metadata\": {\n    \"appointmentId\": $('Webhook (appointment.status_changed)').item.json.body.data.appointmentId ?? null,\n    \"customerEmail\": $('Webhook (appointment.status_changed)').item.json.body.data.customerEmail,\n    \"status\": $('Webhook (appointment.status_changed)').item.json.body.data.status\n  }\n} }}",
+        "options": {}
+      },
+      "id": "callback-review",
+      "name": "Log Review Follow-Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/api/automation/callbacks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "deskflow-n8n-callback-key"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"businessId\": $('Webhook (appointment.status_changed)').item.json.body.businessId,\n  \"event\": \"appointment.reschedule_sent\",\n  \"metadata\": {\n    \"appointmentId\": $('Webhook (appointment.status_changed)').item.json.body.data.appointmentId ?? null,\n    \"customerEmail\": $('Webhook (appointment.status_changed)').item.json.body.data.customerEmail,\n    \"status\": $('Webhook (appointment.status_changed)').item.json.body.data.status\n  }\n} }}",
+        "options": {}
+      },
+      "id": "callback-reschedule",
+      "name": "Log Reschedule Follow-Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 420]
+    }
+  ],
+  "connections": {
+    "Webhook (appointment.status_changed)": {
+      "main": [
+        [
+          {
+            "node": "IF Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Completed": {
+      "main": [
+        [
+          {
+            "node": "Log Review Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Reschedule Follow-Up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

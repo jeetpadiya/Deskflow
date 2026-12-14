@@ -1,0 +1,69 @@
+{
+  "name": "Deskflow - 04 Google Calendar Busy Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list"
+        },
+        "triggerOn": "eventCreated",
+        "options": {}
+      },
+      "id": "gcal-trigger",
+      "name": "Google Calendar Trigger",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/api/appointments/external-blocks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "deskflow-n8n-callback-key"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"businessId\": \"REPLACE_WITH_YOUR_BUSINESS_ID\",\n  \"externalEventId\": $json.id,\n  \"title\": $json.summary || \"Google Calendar Event\",\n  \"startTime\": $json.start.dateTime || $json.start.date,\n  \"endTime\": $json.end.dateTime || $json.end.date\n} }}",
+        "options": {}
+      },
+      "id": "sync-block-deskflow",
+      "name": "Block Slot in Deskflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 300]
+    }
+  ],
+  "connections": {
+    "Google Calendar Trigger": {
+      "main": [
+        [
+          {
+            "node": "Block Slot in Deskflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

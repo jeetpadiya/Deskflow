@@ -13,6 +13,10 @@ export class CreateAppointmentDto {
   @IsMongoId()
   serviceId: string;
 
+  @IsOptional()
+  @IsMongoId()
+  staffId?: string;
+
   @IsString()
   customerName: string;
 

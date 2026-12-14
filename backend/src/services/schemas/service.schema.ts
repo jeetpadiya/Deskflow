@@ -23,6 +23,9 @@ export class Service {
   @Prop({ required: true, min: 0, default: 0 })
   price: number;
 
+  @Prop({ required: true, min: 0, default: 0 })
+  depositAmount: number;
+
   @Prop({ default: true })
   isActive: boolean;
 }

@@ -56,6 +56,9 @@ export class Business {
   @Prop({ type: N8nWebhookConfig, default: {} })
   n8nWebhooks: N8nWebhookConfig;
 
+  @Prop({ required: true, min: 0, default: 12 })
+  cancellationWindowHours: number;
+
   @Prop({ default: true })
   isActive: boolean;
 }

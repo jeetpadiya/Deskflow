@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { CreateBusinessDto } from './dto/create-business.dto.js';
@@ -14,6 +15,7 @@ export class BusinessesService {
   constructor(
     @InjectModel(Business.name)
     private readonly businessModel: Model<BusinessDocument>,
+    private readonly configService: ConfigService,
   ) {}
 
   async create(
@@ -37,6 +39,21 @@ export class BusinessesService {
             isClosed: false,
           }));
 
+    const base =
+      this.configService.get<string>('N8N_WEBHOOK_BASE_URL') ??
+      'http://localhost:5678/webhook';
+
+    const n8nWebhooks = {
+      leadCreatedUrl:
+        dto.n8nWebhooks?.leadCreatedUrl ?? `${base}/deskflow-lead-created`,
+      appointmentBookedUrl:
+        dto.n8nWebhooks?.appointmentBookedUrl ??
+        `${base}/deskflow-appointment-booked`,
+      appointmentStatusChangedUrl:
+        dto.n8nWebhooks?.appointmentStatusChangedUrl ??
+        `${base}/deskflow-status`,
+    };
+
     return this.businessModel.create({
       ownerId: new Types.ObjectId(ownerId),
       name: dto.name,
@@ -44,7 +61,7 @@ export class BusinessesService {
       timezone: dto.timezone,
       phone: dto.phone,
       email: dto.email,
-      n8nWebhooks: dto.n8nWebhooks,
+      n8nWebhooks,
       workingHours,
     });
   }

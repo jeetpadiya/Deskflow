@@ -29,7 +29,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"businessId\": $json.body.businessId,\n  \"event\": \"appointment.confirmation_sent\",\n  \"metadata\": {\n    \"appointmentId\": $json.body.data.appointmentId,\n    \"customerEmail\": $json.body.data.customerEmail,\n    \"startTime\": $json.body.data.startTime\n  }\n} }}",
+        "jsonBody": "={{ {\n  \"businessId\": $('Webhook (appointment.booked)').item.json.body.businessId,\n  \"event\": \"appointment.confirmation_sent\",\n  \"metadata\": {\n    \"appointmentId\": $('Webhook (appointment.booked)').item.json.body.data.appointmentId ?? null,\n    \"customerEmail\": $('Webhook (appointment.booked)').item.json.body.data.customerEmail,\n    \"startTime\": $('Webhook (appointment.booked)').item.json.body.data.startTime\n  }\n} }}",
         "options": {}
       },
       "id": "callback-appointment",

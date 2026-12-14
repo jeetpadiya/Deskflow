@@ -29,7 +29,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ {\n  \"businessId\": $json.body.businessId,\n  \"event\": \"lead.followup_sent\",\n  \"metadata\": {\n    \"leadId\": $json.body.data.leadId,\n    \"channel\": \"sms\",\n    \"recipient\": $json.body.data.phone || $json.body.data.email\n  }\n} }}",
+        "jsonBody": "={{ {\n  \"businessId\": $('Webhook (lead.created)').item.json.body.businessId,\n  \"event\": \"lead.followup_sent\",\n  \"metadata\": {\n    \"leadId\": $('Webhook (lead.created)').item.json.body.data.leadId ?? null,\n    \"channel\": \"email\",\n    \"recipient\": $('Webhook (lead.created)').item.json.body.data.email || $('Webhook (lead.created)').item.json.body.data.customerEmail || $('Webhook (lead.created)').item.json.body.data.phone || $('Webhook (lead.created)').item.json.body.data.customerPhone\n  }\n} }}",
         "options": {}
       },
       "id": "callback-deskflow",

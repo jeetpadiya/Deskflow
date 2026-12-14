@@ -10,6 +10,7 @@ import { AutomationModule } from './automation/automation.module.js';
 import { BusinessesModule } from './businesses/businesses.module.js';
 import { LeadsModule } from './leads/leads.module.js';
 import { ServicesModule } from './services/services.module.js';
+import { StaffModule } from './staff/staff.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -36,6 +37,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AuthModule,
     BusinessesModule,
     ServicesModule,
+    StaffModule,
     AutomationModule,
     AppointmentsModule,
     LeadsModule,

@@ -25,6 +25,20 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/auth/profile", { credentials: "include" })
+      .then((res) => {
+        if (active && res.ok) {
+          router.replace("/dashboard");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
   const handleVerify = React.useCallback((token: string) => {
     setCaptchaToken(token);
     setError(null);
@@ -93,7 +107,7 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
       }
 
       toast.success("Account created. Welcome to Deskflow.");
-      router.push("/dashboard");
+      router.replace("/dashboard");
     } catch {
       setError("Unable to reach the server. Confirm the backend is running.");
     } finally {
