@@ -1,0 +1,983 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { toast } from "sonner";
+import {
+  ArrowClockwise,
+  CalendarCheck,
+  Copy,
+  Lightning,
+  ListChecks,
+  PaperPlaneTilt,
+  Plus,
+  UserCircle,
+  Users,
+} from "@phosphor-icons/react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ApiError, apiFetch } from "@/lib/api";
+import type {
+  AppointmentItem,
+  AppointmentStatus,
+  AutomationLogItem,
+  Business,
+  LeadItem,
+  LeadStatus,
+  ServiceItem,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+type TabId = "overview" | "appointments" | "leads" | "services" | "automations";
+
+const TABS: { id: TabId; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "appointments", label: "Appointments" },
+  { id: "leads", label: "Leads" },
+  { id: "services", label: "Services" },
+  { id: "automations", label: "Automations" },
+];
+
+export default function DashboardPage() {
+  const [authRequired, setAuthRequired] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [activeTab, setActiveTab] = React.useState<TabId>("overview");
+
+  const [business, setBusiness] = React.useState<Business | null>(null);
+  const [services, setServices] = React.useState<ServiceItem[]>([]);
+  const [appointments, setAppointments] = React.useState<AppointmentItem[]>([]);
+  const [leads, setLeads] = React.useState<LeadItem[]>([]);
+  const [logs, setLogs] = React.useState<AutomationLogItem[]>([]);
+
+  // Business creation form
+  const [bizName, setBizName] = React.useState("");
+  const [bizSlug, setBizSlug] = React.useState("");
+  const [bizTimezone, setBizTimezone] = React.useState("UTC");
+  const [bizPhone, setBizPhone] = React.useState("");
+  const [bizEmail, setBizEmail] = React.useState("");
+  const [creatingBiz, setCreatingBiz] = React.useState(false);
+
+  // Service creation form
+  const [svcName, setSvcName] = React.useState("");
+  const [svcDuration, setSvcDuration] = React.useState("30");
+  const [svcBuffer, setSvcBuffer] = React.useState("10");
+  const [svcPrice, setSvcPrice] = React.useState("75");
+  const [svcDesc, setSvcDesc] = React.useState("");
+  const [creatingSvc, setCreatingSvc] = React.useState(false);
+
+  // Webhook settings form
+  const [leadWebhookUrl, setLeadWebhookUrl] = React.useState("");
+  const [bookedWebhookUrl, setBookedWebhookUrl] = React.useState("");
+  const [statusWebhookUrl, setStatusWebhookUrl] = React.useState("");
+  const [savingWebhooks, setSavingWebhooks] = React.useState(false);
+  const [testingWebhook, setTestingWebhook] = React.useState(false);
+
+  const loadWorkspaceData = React.useCallback(async (selected: Business) => {
+    const id = selected._id;
+    const [svcData, apptData, leadData, logData] = await Promise.all([
+      apiFetch<ServiceItem[]>(`/api/services?businessId=${id}`),
+      apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
+      apiFetch<LeadItem[]>(`/api/leads?businessId=${id}`),
+      apiFetch<AutomationLogItem[]>(`/api/automation/logs?businessId=${id}`),
+    ]);
+    setServices(svcData);
+    setAppointments(apptData);
+    setLeads(leadData);
+    setLogs(logData);
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
+
+    async function init() {
+      try {
+        const businesses = await apiFetch<Business[]>("/api/businesses");
+        if (!active) return;
+        const first = businesses[0] ?? null;
+        setBusiness(first);
+        if (first) {
+          setLeadWebhookUrl(first.n8nWebhooks?.leadCreatedUrl ?? "");
+          setBookedWebhookUrl(first.n8nWebhooks?.appointmentBookedUrl ?? "");
+          setStatusWebhookUrl(
+            first.n8nWebhooks?.appointmentStatusChangedUrl ?? "",
+          );
+          await loadWorkspaceData(first);
+        }
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setAuthRequired(true);
+        } else {
+          toast.error(
+            err instanceof Error ? err.message : "Failed to load workspace.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [loadWorkspaceData]);
+
+  async function handleCreateBusiness(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleanName = bizName.trim();
+    const cleanSlug = bizSlug.trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      toast.error("Enter a business name.");
+      return;
+    }
+    if (!/^[a-z0-9-]+$/.test(cleanSlug)) {
+      toast.error("Slug may only contain lowercase letters, numbers, and dashes.");
+      return;
+    }
+
+    setCreatingBiz(true);
+    try {
+      const created = await apiFetch<Business>("/api/businesses", {
+        method: "POST",
+        body: JSON.stringify({
+          name: cleanName,
+          slug: cleanSlug,
+          timezone: bizTimezone.trim() || "UTC",
+          phone: bizPhone.trim() || undefined,
+          email: bizEmail.trim() || undefined,
+        }),
+      });
+      setBusiness(created);
+      toast.success(`Workspace created for ${created.name}.`);
+      await loadWorkspaceData(created);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Unable to create business.",
+      );
+    } finally {
+      setCreatingBiz(false);
+    }
+  }
+
+  async function handleCreateService(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!business) return;
+    if (svcName.trim().length < 2) {
+      toast.error("Enter a service name.");
+      return;
+    }
+
+    setCreatingSvc(true);
+    try {
+      const created = await apiFetch<ServiceItem>("/api/services", {
+        method: "POST",
+        body: JSON.stringify({
+          businessId: business._id,
+          name: svcName.trim(),
+          description: svcDesc.trim() || undefined,
+          durationMinutes: Number(svcDuration) || 30,
+          bufferMinutes: Number(svcBuffer) || 0,
+          price: Number(svcPrice) || 0,
+        }),
+      });
+      setServices((prev) => [...prev, created]);
+      setSvcName("");
+      setSvcDesc("");
+      toast.success(`Service "${created.name}" added.`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Unable to add service.",
+      );
+    } finally {
+      setCreatingSvc(false);
+    }
+  }
+
+  async function handleAppointmentStatus(
+    id: string,
+    status: AppointmentStatus,
+  ) {
+    try {
+      const updated = await apiFetch<AppointmentItem>(
+        `/api/appointments/${id}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        },
+      );
+      setAppointments((prev) =>
+        prev.map((item) => (item._id === id ? updated : item)),
+      );
+      toast.success(`Appointment marked ${status.replace("_", " ")}.`);
+      if (business) {
+        const refreshedLogs = await apiFetch<AutomationLogItem[]>(
+          `/api/automation/logs?businessId=${business._id}`,
+        );
+        setLogs(refreshedLogs);
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update appointment.",
+      );
+    }
+  }
+
+  async function handleLeadStatus(id: string, status: LeadStatus) {
+    try {
+      const updated = await apiFetch<LeadItem>(`/api/leads/${id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setLeads((prev) =>
+        prev.map((item) => (item._id === id ? updated : item)),
+      );
+      toast.success(`Lead moved to ${status}.`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update lead.",
+      );
+    }
+  }
+
+  async function handleSaveWebhooks(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!business) return;
+
+    setSavingWebhooks(true);
+    try {
+      const updated = await apiFetch<Business>(
+        `/api/businesses/${business._id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            n8nWebhooks: {
+              leadCreatedUrl: leadWebhookUrl.trim() || undefined,
+              appointmentBookedUrl: bookedWebhookUrl.trim() || undefined,
+              appointmentStatusChangedUrl:
+                statusWebhookUrl.trim() || undefined,
+            },
+          }),
+        },
+      );
+      setBusiness(updated);
+      toast.success("n8n webhook URLs saved.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save webhook URLs.",
+      );
+    } finally {
+      setSavingWebhooks(false);
+    }
+  }
+
+  async function handleSendTestWebhook() {
+    if (!business) return;
+    const targetUrl =
+      leadWebhookUrl.trim() ||
+      bookedWebhookUrl.trim() ||
+      "http://localhost:5678/webhook/deskflow-lead-created";
+
+    setTestingWebhook(true);
+    try {
+      await apiFetch("/api/automation/test", {
+        method: "POST",
+        body: JSON.stringify({
+          businessId: business._id,
+          targetUrl,
+          event: "lead.created",
+        }),
+      });
+      const refreshedLogs = await apiFetch<AutomationLogItem[]>(
+        `/api/automation/logs?businessId=${business._id}`,
+      );
+      setLogs(refreshedLogs);
+      toast.success("Test event dispatched to n8n.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Test webhook failed.",
+      );
+    } finally {
+      setTestingWebhook(false);
+    }
+  }
+
+  function copyPublicUrl(path: string) {
+    const full = `${window.location.origin}${path}`;
+    void navigator.clipboard.writeText(full);
+    toast.success(`Copied ${full}`);
+  }
+
+  if (loading) {
+    return (
+      <main
+        id="main-content"
+        className="mx-auto flex min-h-screen w-full max-w-[1120px] flex-col gap-6 px-4 py-12 text-white"
+      >
+        <div className="h-10 w-56 animate-pulse rounded-lg bg-[#181818]" />
+        <div className="grid gap-4 md:grid-cols-4">
+          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
+          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
+          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
+          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
+        </div>
+      </main>
+    );
+  }
+
+  if (authRequired) {
+    return (
+      <main
+        id="main-content"
+        className="flex min-h-screen items-center justify-center bg-[#000000] px-4 py-12 text-white"
+      >
+        <Card className="flex max-w-md flex-col items-start gap-4 p-8">
+          <h1 className="heading-4 text-white">Sign in required</h1>
+          <p className="body-6 text-[#9B9B9B]">
+            Sign in with your Deskflow account to manage appointments, leads,
+            and n8n automations.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Button asChild size="md">
+              <Link href="/login">Sign in</Link>
+            </Button>
+            <Button asChild variant="secondary" size="md">
+              <Link href="/register">Create account</Link>
+            </Button>
+          </div>
+        </Card>
+      </main>
+    );
+  }
+
+  if (!business) {
+    return (
+      <main
+        id="main-content"
+        className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-4 py-12 text-white"
+      >
+        <Card className="p-6">
+          <form onSubmit={handleCreateBusiness} className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <h1 className="heading-4 text-white">Create your business</h1>
+              <p className="body-6 text-[#9B9B9B]">
+                Set up your public booking link and workspace settings.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label htmlFor="biz-name" className="title-4 text-white">
+                Business name
+              </label>
+              <Input
+                id="biz-name"
+                placeholder="Harbor Dental Studio"
+                value={bizName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBizName(val);
+                  if (!bizSlug) {
+                    setBizSlug(
+                      val
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, "")
+                        .slice(0, 28),
+                    );
+                  }
+                }}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label htmlFor="biz-slug" className="title-4 text-white">
+                Public booking slug
+              </label>
+              <Input
+                id="biz-slug"
+                placeholder="harbordental"
+                value={bizSlug}
+                onChange={(e) => setBizSlug(e.target.value)}
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-2">
+                <label htmlFor="biz-tz" className="title-4 text-white">
+                  Timezone
+                </label>
+                <Input
+                  id="biz-tz"
+                  placeholder="UTC"
+                  value={bizTimezone}
+                  onChange={(e) => setBizTimezone(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <label htmlFor="biz-phone" className="title-4 text-white">
+                  Phone
+                </label>
+                <Input
+                  id="biz-phone"
+                  placeholder="+1 555 019 4821"
+                  value={bizPhone}
+                  onChange={(e) => setBizPhone(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label htmlFor="biz-email" className="title-4 text-white">
+                Contact email
+              </label>
+              <Input
+                id="biz-email"
+                type="email"
+                placeholder="hello@harbordental.com"
+                value={bizEmail}
+                onChange={(e) => setBizEmail(e.target.value)}
+              />
+            </div>
+
+            <Button type="submit" size="md" disabled={creatingBiz}>
+              {creatingBiz ? "Creating..." : "Create business workspace"}
+            </Button>
+          </form>
+        </Card>
+      </main>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#000000] text-white">
+      <header className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-4 px-4 py-6">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            className="flex items-center gap-2 rounded-lg px-2 py-1 text-white hover:opacity-80"
+          >
+            <CalendarCheck size={20} weight="bold" />
+            <span className="title-3">{business.name}</span>
+          </Link>
+          <Badge className="font-mono">/{business.slug}</Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="secondary" size="sm">
+            <Link href={`/${business.slug}/book`}>Public booking</Link>
+          </Button>
+          <Button asChild variant="secondary" size="sm">
+            <Link href={`/${business.slug}/contact`}>Lead form</Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/profile">
+              <UserCircle size={16} weight="bold" />
+              <span>Profile</span>
+            </Link>
+          </Button>
+        </div>
+      </header>
+
+      <main
+        id="main-content"
+        className="mx-auto flex w-full max-w-[1120px] flex-col gap-8 px-4 pb-16"
+      >
+        {/* Tabs */}
+        <nav
+          aria-label="Dashboard sections"
+          className="flex flex-wrap gap-2 rounded-2xl border border-[#313131] bg-[#181818] p-2"
+        >
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "title-4 rounded-lg px-3 py-2 transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
+                  active
+                    ? "bg-white text-black"
+                    : "text-[#9B9B9B] hover:bg-[#272727] hover:text-white",
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Overview Tab */}
+        {activeTab === "overview" && (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-[#9B9B9B]">
+                  <span className="caption-1">Appointments</span>
+                  <CalendarCheck size={18} weight="bold" />
+                </div>
+                <p className="heading-3 mt-2 font-mono text-white">
+                  {appointments.length}
+                </p>
+              </Card>
+
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-[#9B9B9B]">
+                  <span className="caption-1">Leads</span>
+                  <Users size={18} weight="bold" />
+                </div>
+                <p className="heading-3 mt-2 font-mono text-white">
+                  {leads.length}
+                </p>
+              </Card>
+
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-[#9B9B9B]">
+                  <span className="caption-1">Active services</span>
+                  <ListChecks size={18} weight="bold" />
+                </div>
+                <p className="heading-3 mt-2 font-mono text-white">
+                  {services.length}
+                </p>
+              </Card>
+
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-[#9B9B9B]">
+                  <span className="caption-1">n8n events</span>
+                  <Lightning size={18} weight="bold" />
+                </div>
+                <p className="heading-3 mt-2 font-mono text-white">
+                  {logs.length}
+                </p>
+              </Card>
+            </div>
+
+            <Card className="p-6">
+              <div className="flex flex-col gap-4">
+                <h2 className="heading-5 text-white">Share your customer links</h2>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3">
+                    <div className="flex flex-col">
+                      <span className="title-4 text-white">Booking page</span>
+                      <span className="caption-2 font-mono text-[#9B9B9B]">
+                        /{business.slug}/book
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => copyPublicUrl(`/${business.slug}/book`)}
+                    >
+                      <Copy size={14} weight="bold" />
+                      <span>Copy</span>
+                    </Button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3">
+                    <div className="flex flex-col">
+                      <span className="title-4 text-white">Lead capture form</span>
+                      <span className="caption-2 font-mono text-[#9B9B9B]">
+                        /{business.slug}/contact
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => copyPublicUrl(`/${business.slug}/contact`)}
+                    >
+                      <Copy size={14} weight="bold" />
+                      <span>Copy</span>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* Appointments Tab */}
+        {activeTab === "appointments" && (
+          <Card className="p-6">
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 className="heading-5 text-white">Appointments</h2>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void loadWorkspaceData(business)}
+                >
+                  <ArrowClockwise size={14} weight="bold" />
+                  <span>Refresh</span>
+                </Button>
+              </div>
+
+              {appointments.length === 0 ? (
+                <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                  <p className="title-3 text-white">No appointments yet</p>
+                  <p className="body-6 mt-1 text-[#9B9B9B]">
+                    Share /{business.slug}/book so customers can book open slots.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {appointments.map((appt) => (
+                    <div
+                      key={appt._id}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                    >
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-2">
+                          <span className="title-3 text-white">
+                            {appt.customerName}
+                          </span>
+                          <Badge className="font-mono">{appt.status}</Badge>
+                        </div>
+                        <span className="caption-2 text-[#9B9B9B]">
+                          {appt.customerEmail} · {appt.customerPhone}
+                        </span>
+                        <span className="caption-4 font-mono text-[#9B9B9B]">
+                          {new Date(appt.startTime).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          ["confirmed", "completed", "cancelled", "no_show"] as const
+                        ).map((nextStatus) => (
+                          <Button
+                            key={nextStatus}
+                            size="xsm"
+                            variant={
+                              appt.status === nextStatus ? "default" : "secondary"
+                            }
+                            onClick={() =>
+                              void handleAppointmentStatus(appt._id, nextStatus)
+                            }
+                          >
+                            {nextStatus.replace("_", " ")}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Card>
+        )}
+
+        {/* Leads Tab */}
+        {activeTab === "leads" && (
+          <Card className="p-6">
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 className="heading-5 text-white">Leads pipeline</h2>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void loadWorkspaceData(business)}
+                >
+                  <ArrowClockwise size={14} weight="bold" />
+                  <span>Refresh</span>
+                </Button>
+              </div>
+
+              {leads.length === 0 ? (
+                <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                  <p className="title-3 text-white">No leads captured yet</p>
+                  <p className="body-6 mt-1 text-[#9B9B9B]">
+                    Share /{business.slug}/contact to capture inquiries and trigger n8n.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {leads.map((lead) => (
+                    <div
+                      key={lead._id}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                    >
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-2">
+                          <span className="title-3 text-white">{lead.name}</span>
+                          <Badge className="font-mono">{lead.source}</Badge>
+                          <Badge className="font-mono">{lead.status}</Badge>
+                        </div>
+                        <span className="caption-2 text-[#9B9B9B]">
+                          {lead.email ?? "No email"} · {lead.phone ?? "No phone"}
+                        </span>
+                        {lead.message && (
+                          <p className="body-6 text-white">{lead.message}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          ["new", "contacted", "qualified", "booked", "lost"] as const
+                        ).map((nextStatus) => (
+                          <Button
+                            key={nextStatus}
+                            size="xsm"
+                            variant={
+                              lead.status === nextStatus ? "default" : "secondary"
+                            }
+                            onClick={() =>
+                              void handleLeadStatus(lead._id, nextStatus)
+                            }
+                          >
+                            {nextStatus}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Card>
+        )}
+
+        {/* Services Tab */}
+        {activeTab === "services" && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <Card className="p-6 lg:col-span-5">
+              <form onSubmit={handleCreateService} className="flex flex-col gap-4">
+                <h2 className="heading-5 text-white">Add a service</h2>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="svc-name" className="title-4 text-white">
+                    Service name
+                  </label>
+                  <Input
+                    id="svc-name"
+                    placeholder="Dental Cleaning"
+                    value={svcName}
+                    onChange={(e) => setSvcName(e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="svc-dur" className="title-5 text-white">
+                      Minutes
+                    </label>
+                    <Input
+                      id="svc-dur"
+                      type="number"
+                      min={5}
+                      value={svcDuration}
+                      onChange={(e) => setSvcDuration(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="svc-buf" className="title-5 text-white">
+                      Buffer
+                    </label>
+                    <Input
+                      id="svc-buf"
+                      type="number"
+                      min={0}
+                      value={svcBuffer}
+                      onChange={(e) => setSvcBuffer(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="svc-price" className="title-5 text-white">
+                      Price ($)
+                    </label>
+                    <Input
+                      id="svc-price"
+                      type="number"
+                      min={0}
+                      value={svcPrice}
+                      onChange={(e) => setSvcPrice(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="svc-desc" className="title-4 text-white">
+                    Description
+                  </label>
+                  <Input
+                    id="svc-desc"
+                    placeholder="Standard checkup and polish"
+                    value={svcDesc}
+                    onChange={(e) => setSvcDesc(e.target.value)}
+                  />
+                </div>
+
+                <Button type="submit" size="md" disabled={creatingSvc}>
+                  <Plus size={16} weight="bold" />
+                  <span>{creatingSvc ? "Adding..." : "Add service"}</span>
+                </Button>
+              </form>
+            </Card>
+
+            <Card className="p-6 lg:col-span-7">
+              <div className="flex flex-col gap-4">
+                <h2 className="heading-5 text-white">Service catalog</h2>
+                {services.length === 0 ? (
+                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                    <p className="title-3 text-white">No services added yet</p>
+                    <p className="body-6 mt-1 text-[#9B9B9B]">
+                      Add your first service on the left so customers can book.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {services.map((svc) => (
+                      <div
+                        key={svc._id}
+                        className="flex items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
+                      >
+                        <div className="flex flex-col gap-1">
+                          <span className="title-3 text-white">{svc.name}</span>
+                          {svc.description && (
+                            <span className="caption-2 text-[#9B9B9B]">
+                              {svc.description}
+                            </span>
+                          )}
+                          <span className="caption-4 font-mono text-[#9B9B9B]">
+                            {svc.durationMinutes} min · {svc.bufferMinutes} min buffer
+                          </span>
+                        </div>
+                        <span className="title-2 font-mono text-white">
+                          ${svc.price}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* Automations Tab */}
+        {activeTab === "automations" && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <Card className="p-6 lg:col-span-5">
+              <form onSubmit={handleSaveWebhooks} className="flex flex-col gap-4">
+                <h2 className="heading-5 text-white">n8n webhook URLs</h2>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="wh-lead" className="title-4 text-white">
+                    lead.created URL
+                  </label>
+                  <Input
+                    id="wh-lead"
+                    placeholder="http://localhost:5678/webhook/deskflow-lead-created"
+                    value={leadWebhookUrl}
+                    onChange={(e) => setLeadWebhookUrl(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="wh-booked" className="title-4 text-white">
+                    appointment.booked URL
+                  </label>
+                  <Input
+                    id="wh-booked"
+                    placeholder="http://localhost:5678/webhook/deskflow-appointment-booked"
+                    value={bookedWebhookUrl}
+                    onChange={(e) => setBookedWebhookUrl(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="wh-status" className="title-4 text-white">
+                    appointment.status_changed URL
+                  </label>
+                  <Input
+                    id="wh-status"
+                    placeholder="http://localhost:5678/webhook/deskflow-status"
+                    value={statusWebhookUrl}
+                    onChange={(e) => setStatusWebhookUrl(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-3 pt-2">
+                  <Button type="submit" size="sm" disabled={savingWebhooks}>
+                    {savingWebhooks ? "Saving..." : "Save URLs"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={testingWebhook}
+                    onClick={handleSendTestWebhook}
+                  >
+                    <PaperPlaneTilt size={14} weight="bold" />
+                    <span>
+                      {testingWebhook ? "Sending..." : "Send test event"}
+                    </span>
+                  </Button>
+                </div>
+              </form>
+            </Card>
+
+            <Card className="p-6 lg:col-span-7">
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="heading-5 text-white">Automation logs</h2>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void loadWorkspaceData(business)}
+                  >
+                    <ArrowClockwise size={14} weight="bold" />
+                    <span>Refresh</span>
+                  </Button>
+                </div>
+
+                {logs.length === 0 ? (
+                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
+                    <p className="title-3 text-white">No automation logs yet</p>
+                    <p className="body-6 mt-1 text-[#9B9B9B]">
+                      Save an n8n webhook URL and click Send test event to verify.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {logs.map((log) => (
+                      <div
+                        key={log._id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3"
+                      >
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <span className="title-4 font-mono text-white">
+                              {log.event}
+                            </span>
+                            <Badge className="font-mono">{log.status}</Badge>
+                          </div>
+                          {log.targetUrl && (
+                            <span className="caption-5 font-mono text-[#9B9B9B]">
+                              {log.targetUrl}
+                            </span>
+                          )}
+                          {log.errorMessage && (
+                            <span className="caption-5 text-white">
+                              {log.errorMessage}
+                            </span>
+                          )}
+                        </div>
+                        {log.responseCode && (
+                          <span className="caption-3 font-mono text-[#9B9B9B]">
+                            HTTP {log.responseCode}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Card>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,59 @@
+{
+  "name": "Deskflow - 01 Instant Lead Follow-Up",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "deskflow-lead-created",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-lead-created",
+      "name": "Webhook (lead.created)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/api/automation/callbacks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "deskflow-n8n-callback-key"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"businessId\": $json.body.businessId,\n  \"event\": \"lead.followup_sent\",\n  \"metadata\": {\n    \"leadId\": $json.body.data.leadId,\n    \"channel\": \"sms\",\n    \"recipient\": $json.body.data.phone || $json.body.data.email\n  }\n} }}",
+        "options": {}
+      },
+      "id": "callback-deskflow",
+      "name": "Log Callback to Deskflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 300]
+    }
+  ],
+  "connections": {
+    "Webhook (lead.created)": {
+      "main": [
+        [
+          {
+            "node": "Log Callback to Deskflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
