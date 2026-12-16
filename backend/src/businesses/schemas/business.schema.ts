@@ -28,6 +28,57 @@ export class N8nWebhookConfig {
 
   @Prop()
   appointmentStatusChangedUrl?: string;
+
+  @Prop()
+  staffInvitedUrl?: string;
+}
+
+@Schema({ _id: false })
+export class StatusEmailTemplate {
+  @Prop({ required: true })
+  subject: string;
+
+  @Prop({ required: true })
+  body: string;
+}
+
+@Schema({ _id: false })
+export class EmailTemplatesConfig {
+  @Prop({
+    type: StatusEmailTemplate,
+    default: () => ({
+      subject: 'Appointment confirmed: {{serviceName}}',
+      body: 'Hi {{customerName}}, your {{serviceName}} with {{businessName}} is confirmed for {{startTime}}. Manage your booking: {{manageUrl}}',
+    }),
+  })
+  confirmed: StatusEmailTemplate;
+
+  @Prop({
+    type: StatusEmailTemplate,
+    default: () => ({
+      subject: 'Thanks for visiting {{businessName}}',
+      body: 'Hi {{customerName}}, thank you for completing your {{serviceName}} with {{businessName}}. We appreciate your visit.',
+    }),
+  })
+  completed: StatusEmailTemplate;
+
+  @Prop({
+    type: StatusEmailTemplate,
+    default: () => ({
+      subject: 'Appointment cancelled: {{serviceName}}',
+      body: 'Hi {{customerName}}, your {{serviceName}} scheduled for {{startTime}} with {{businessName}} has been cancelled.',
+    }),
+  })
+  cancelled: StatusEmailTemplate;
+
+  @Prop({
+    type: StatusEmailTemplate,
+    default: () => ({
+      subject: 'We missed you at {{businessName}}',
+      body: 'Hi {{customerName}}, we missed you for your {{serviceName}} at {{startTime}}. You can book a new time anytime.',
+    }),
+  })
+  no_show: StatusEmailTemplate;
 }
 
 @Schema({ timestamps: true })
@@ -58,6 +109,12 @@ export class Business {
 
   @Prop({ required: true, min: 0, default: 12 })
   cancellationWindowHours: number;
+
+  @Prop({ required: true, enum: ['dark', 'light', 'system'], default: 'dark' })
+  theme: 'dark' | 'light' | 'system';
+
+  @Prop({ type: EmailTemplatesConfig, default: () => ({}) })
+  emailTemplates: EmailTemplatesConfig;
 
   @Prop({ default: true })
   isActive: boolean;

@@ -27,6 +27,8 @@ export interface PublicUser {
   businessName: string;
   email: string;
   role: string;
+  businessId?: string;
+  staffId?: string;
 }
 
 @Injectable()
@@ -166,6 +168,50 @@ export class AuthService {
     return { user: this.toPublicUser(user) };
   }
 
+  async createOrActivateStaffUser(
+    params: {
+      name: string;
+      businessName: string;
+      businessId: string;
+      staffId: string;
+      email: string;
+      password: string;
+    },
+    res: Response,
+  ): Promise<{ user: PublicUser }> {
+    const passwordHash = await bcrypt.hash(params.password, 12);
+    const emailLower = params.email.toLowerCase();
+
+    let user = await this.userModel.findOne({ email: emailLower }).exec();
+    if (user) {
+      if (user.role === 'owner') {
+        throw new ConflictException(
+          'This email is already registered as a business owner',
+        );
+      }
+      user.name = params.name;
+      user.businessName = params.businessName;
+      user.passwordHash = passwordHash;
+      user.role = 'staff';
+      user.businessId = params.businessId as unknown as UserDocument['businessId'];
+      user.staffId = params.staffId as unknown as UserDocument['staffId'];
+      await user.save();
+    } else {
+      user = await this.userModel.create({
+        name: params.name,
+        businessName: params.businessName,
+        email: emailLower,
+        passwordHash,
+        role: 'staff',
+        businessId: params.businessId,
+        staffId: params.staffId,
+      });
+    }
+
+    await this.issueTokenCookies(user, res);
+    return { user: this.toPublicUser(user) };
+  }
+
   private async issueTokenCookies(
     user: UserDocument,
     res: Response,
@@ -234,6 +280,8 @@ export class AuthService {
       businessName: user.businessName,
       email: user.email,
       role: user.role,
+      businessId: user.businessId?.toString(),
+      staffId: user.staffId?.toString(),
     };
   }
 }

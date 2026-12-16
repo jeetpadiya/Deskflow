@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtCookieGuard } from '../auth/jwt-cookie.guard.js';
+import { OwnerGuard } from '../common/guards/owner.guard.js';
 import { CreateLeadDto } from './dto/create-lead.dto.js';
 import { UpdateLeadStatusDto } from './dto/update-lead-status.dto.js';
 import { LeadsService } from './leads.service.js';
@@ -24,7 +25,7 @@ export class LeadsController {
   }
 
   @Get()
-  @UseGuards(JwtCookieGuard)
+  @UseGuards(JwtCookieGuard, OwnerGuard)
   findByBusiness(
     @Query('businessId') businessId: string,
     @Query('status') status?: LeadStatus,
@@ -33,7 +34,7 @@ export class LeadsController {
   }
 
   @Patch(':id/status')
-  @UseGuards(JwtCookieGuard)
+  @UseGuards(JwtCookieGuard, OwnerGuard)
   updateStatus(@Param('id') id: string, @Body() dto: UpdateLeadStatusDto) {
     return this.leadsService.updateStatus(id, dto.status);
   }

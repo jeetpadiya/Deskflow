@@ -7,9 +7,14 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
-import { JwtCookieGuard } from '../auth/jwt-cookie.guard.js';
+import { AuthService } from '../auth/auth.service.js';
+import {
+  type AuthenticatedRequest,
+  JwtCookieGuard,
+} from '../auth/jwt-cookie.guard.js';
 import { N8nApiKeyGuard } from '../common/guards/n8n-api-key.guard.js';
 import { AppointmentsService } from './appointments.service.js';
 import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
@@ -21,7 +26,10 @@ import type { AppointmentStatus } from './schemas/appointment.schema.js';
 
 @Controller('appointments')
 export class AppointmentsController {
-  constructor(private readonly appointmentsService: AppointmentsService) {}
+  constructor(
+    private readonly appointmentsService: AppointmentsService,
+    private readonly authService: AuthService,
+  ) {}
 
   @Post()
   create(@Body() dto: CreateAppointmentDto) {
@@ -35,11 +43,17 @@ export class AppointmentsController {
 
   @Get()
   @UseGuards(JwtCookieGuard)
-  findByBusiness(
+  async findByBusiness(
+    @Req() req: AuthenticatedRequest,
     @Query('businessId') businessId: string,
     @Query('status') status?: AppointmentStatus,
   ) {
-    return this.appointmentsService.findByBusiness(businessId, status);
+    let staffId: string | undefined;
+    if (req.user?.role === 'staff') {
+      const { user } = await this.authService.getProfile(req.user.sub);
+      staffId = user.staffId;
+    }
+    return this.appointmentsService.findByBusiness(businessId, status, staffId);
   }
 
   @Get('availability')

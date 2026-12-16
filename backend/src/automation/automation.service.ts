@@ -13,7 +13,8 @@ import {
 export type AutomationEvent =
   | 'lead.created'
   | 'appointment.booked'
-  | 'appointment.status_changed';
+  | 'appointment.status_changed'
+  | 'staff.invited';
 
 @Injectable()
 export class AutomationService {
@@ -162,6 +163,11 @@ export class AutomationService {
         return (
           business.n8nWebhooks?.appointmentStatusChangedUrl ||
           `${base}/deskflow-status`
+        );
+      case 'staff.invited':
+        return (
+          business.n8nWebhooks?.staffInvitedUrl ||
+          `${base}/deskflow-staff-invited`
         );
     }
   }

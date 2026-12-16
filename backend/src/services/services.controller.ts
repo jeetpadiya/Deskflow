@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtCookieGuard } from '../auth/jwt-cookie.guard.js';
+import { OwnerGuard } from '../common/guards/owner.guard.js';
 import { CreateServiceDto } from './dto/create-service.dto.js';
 import { UpdateServiceDto } from './dto/update-service.dto.js';
 import { ServicesService } from './services.service.js';
@@ -19,7 +20,7 @@ export class ServicesController {
   constructor(private readonly servicesService: ServicesService) {}
 
   @Post()
-  @UseGuards(JwtCookieGuard)
+  @UseGuards(JwtCookieGuard, OwnerGuard)
   create(@Body() dto: CreateServiceDto) {
     return this.servicesService.create(dto);
   }
@@ -41,13 +42,13 @@ export class ServicesController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtCookieGuard)
+  @UseGuards(JwtCookieGuard, OwnerGuard)
   update(@Param('id') id: string, @Body() dto: UpdateServiceDto) {
     return this.servicesService.update(id, dto);
   }
 
   @Delete(':id')
-  @UseGuards(JwtCookieGuard)
+  @UseGuards(JwtCookieGuard, OwnerGuard)
   remove(@Param('id') id: string) {
     return this.servicesService.remove(id);
   }

@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsEmail,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -46,6 +47,36 @@ export class N8nWebhookConfigDto {
   appointmentStatusChangedUrl?: string;
 }
 
+export class StatusEmailTemplateDto {
+  @IsString()
+  subject: string;
+
+  @IsString()
+  body: string;
+}
+
+export class EmailTemplatesConfigDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => StatusEmailTemplateDto)
+  confirmed?: StatusEmailTemplateDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => StatusEmailTemplateDto)
+  completed?: StatusEmailTemplateDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => StatusEmailTemplateDto)
+  cancelled?: StatusEmailTemplateDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => StatusEmailTemplateDto)
+  no_show?: StatusEmailTemplateDto;
+}
+
 export class CreateBusinessDto {
   @IsString()
   name: string;
@@ -78,5 +109,19 @@ export class CreateBusinessDto {
   @ValidateNested()
   @Type(() => N8nWebhookConfigDto)
   n8nWebhooks?: N8nWebhookConfigDto;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  cancellationWindowHours?: number;
+
+  @IsOptional()
+  @IsIn(['dark', 'light', 'system'])
+  theme?: 'dark' | 'light' | 'system';
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EmailTemplatesConfigDto)
+  emailTemplates?: EmailTemplatesConfigDto;
 }
 

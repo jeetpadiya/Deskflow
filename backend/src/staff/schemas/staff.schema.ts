@@ -3,6 +3,8 @@ import { HydratedDocument, Types } from 'mongoose';
 
 export type StaffDocument = HydratedDocument<Staff>;
 
+export type InviteStatus = 'none' | 'pending' | 'accepted';
+
 @Schema({ timestamps: true })
 export class Staff {
   @Prop({ type: Types.ObjectId, ref: 'Business', required: true, index: true })
@@ -22,6 +24,16 @@ export class Staff {
 
   @Prop({ default: true })
   isActive: boolean;
+
+  @Prop({ unique: true, sparse: true, index: true })
+  inviteToken?: string;
+
+  @Prop({
+    required: true,
+    enum: ['none', 'pending', 'accepted'],
+    default: 'none',
+  })
+  inviteStatus: InviteStatus;
 }
 
 export const StaffSchema = SchemaFactory.createForClass(Staff);

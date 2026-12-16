@@ -89,6 +89,14 @@ export class AppointmentsService {
           'Staff member does not belong to the specified business',
         );
       }
+      if (
+        staff.serviceIds.length > 0 &&
+        !staff.serviceIds.some((id) => id.toString() === dto.serviceId)
+      ) {
+        throw new BadRequestException(
+          `${staff.name} is not assigned to the selected service`,
+        );
+      }
       assignedStaffName = staff.name;
 
       const [conflict, externalBlock] = await Promise.all([
@@ -221,6 +229,14 @@ export class AppointmentsService {
       };
     }
 
+    const confirmedEmail = this.renderEmailTemplate(business, 'confirmed', {
+      customerName: appointment.customerName,
+      serviceName: service.name,
+      businessName: business.name,
+      startTime: appointment.startTime.toISOString(),
+      manageUrl,
+    });
+
     await this.automationService.dispatchEvent(business, 'appointment.booked', {
       appointmentId: appointment._id.toString(),
       serviceId: service._id.toString(),
@@ -235,6 +251,7 @@ export class AppointmentsService {
       status: appointment.status,
       manageToken,
       manageUrl,
+      ...confirmedEmail,
     });
 
     return appointment;
@@ -278,6 +295,14 @@ export class AppointmentsService {
       ? `${frontendBase}/manage/${appointment.manageToken}`
       : undefined;
 
+    const paidEmail = this.renderEmailTemplate(business, 'confirmed', {
+      customerName: appointment.customerName,
+      serviceName: service.name,
+      businessName: business.name,
+      startTime: appointment.startTime.toISOString(),
+      manageUrl: manageUrl ?? '',
+    });
+
     await this.automationService.dispatchEvent(business, 'appointment.booked', {
       appointmentId: appointment._id.toString(),
       serviceId: service._id.toString(),
@@ -293,6 +318,7 @@ export class AppointmentsService {
       depositAmount: appointment.depositAmount,
       manageToken: appointment.manageToken,
       manageUrl,
+      ...paidEmail,
     });
 
     return appointment;
@@ -301,10 +327,14 @@ export class AppointmentsService {
   async findByBusiness(
     businessId: string,
     status?: AppointmentStatus,
+    staffId?: string,
   ): Promise<AppointmentDocument[]> {
     const filter: Record<string, unknown> = { businessId };
     if (status) {
       filter.status = status;
+    }
+    if (staffId) {
+      filter.staffId = staffId;
     }
     return this.appointmentModel
       .find(filter)
@@ -449,20 +479,39 @@ export class AppointmentsService {
       throw new NotFoundException(`Appointment ${id} not found`);
     }
 
-    const business = await this.businessesService.findById(
-      appointment.businessId.toString(),
-    );
+    const [business, service] = await Promise.all([
+      this.businessesService.findById(appointment.businessId.toString()),
+      this.servicesService.findById(appointment.serviceId.toString()),
+    ]);
+
+    const frontendBase =
+      this.configService.get<string>('FRONTEND_URL') ??
+      'http://localhost:3000';
+    const manageUrl = appointment.manageToken
+      ? `${frontendBase}/manage/${appointment.manageToken}`
+      : '';
+
+    const renderedEmail = this.renderEmailTemplate(business, appointment.status, {
+      customerName: appointment.customerName,
+      serviceName: service.name,
+      businessName: business.name,
+      startTime: appointment.startTime.toISOString(),
+      manageUrl,
+    });
 
     await this.automationService.dispatchEvent(
       business,
       'appointment.status_changed',
       {
         appointmentId: appointment._id.toString(),
+        serviceName: service.name,
         customerName: appointment.customerName,
         customerEmail: appointment.customerEmail,
         customerPhone: appointment.customerPhone,
         startTime: appointment.startTime.toISOString(),
         status: appointment.status,
+        manageUrl,
+        ...renderedEmail,
       },
     );
 
@@ -598,16 +647,29 @@ export class AppointmentsService {
     appointment.status = 'cancelled';
     await appointment.save();
 
+    const cancelService = await this.servicesService.findById(
+      appointment.serviceId.toString(),
+    );
+    const cancelEmail = this.renderEmailTemplate(business, 'cancelled', {
+      customerName: appointment.customerName,
+      serviceName: cancelService.name,
+      businessName: business.name,
+      startTime: appointment.startTime.toISOString(),
+      manageUrl: '',
+    });
+
     await this.automationService.dispatchEvent(
       business,
       'appointment.status_changed',
       {
         appointmentId: appointment._id.toString(),
+        serviceName: cancelService.name,
         customerName: appointment.customerName,
         customerEmail: appointment.customerEmail,
         customerPhone: appointment.customerPhone,
         startTime: appointment.startTime.toISOString(),
         status: 'cancelled',
+        ...cancelEmail,
       },
     );
 
@@ -645,5 +707,61 @@ export class AppointmentsService {
       .deleteOne({ businessId, externalEventId })
       .exec();
     return { deleted: res.deletedCount > 0 };
+  }
+
+  private renderEmailTemplate(
+    business: Awaited<ReturnType<BusinessesService['findById']>>,
+    status: AppointmentStatus,
+    vars: {
+      customerName: string;
+      serviceName: string;
+      businessName: string;
+      startTime: string;
+      manageUrl: string;
+    },
+  ): { emailSubject: string; emailBody: string; emailHtml: string } {
+    const defaults: Record<
+      'confirmed' | 'completed' | 'cancelled' | 'no_show',
+      { subject: string; body: string }
+    > = {
+      confirmed: {
+        subject: 'Appointment confirmed: {{serviceName}}',
+        body: 'Hi {{customerName}}, your {{serviceName}} with {{businessName}} is confirmed for {{startTime}}. Manage your booking: {{manageUrl}}',
+      },
+      completed: {
+        subject: 'Thanks for visiting {{businessName}}',
+        body: 'Hi {{customerName}}, thank you for completing your {{serviceName}} with {{businessName}}. We appreciate your visit.',
+      },
+      cancelled: {
+        subject: 'Appointment cancelled: {{serviceName}}',
+        body: 'Hi {{customerName}}, your {{serviceName}} scheduled for {{startTime}} with {{businessName}} has been cancelled.',
+      },
+      no_show: {
+        subject: 'We missed you at {{businessName}}',
+        body: 'Hi {{customerName}}, we missed you for your {{serviceName}} at {{startTime}}. You can book a new time anytime.',
+      },
+    };
+
+    const key: 'confirmed' | 'completed' | 'cancelled' | 'no_show' =
+      status === 'pending' ? 'confirmed' : status;
+    const saved = business.emailTemplates?.[key];
+    const tpl = {
+      subject: saved?.subject || defaults[key].subject,
+      body: saved?.body || defaults[key].body,
+    };
+
+    const replaceVars = (text: string) =>
+      text
+        .replaceAll('{{customerName}}', vars.customerName)
+        .replaceAll('{{serviceName}}', vars.serviceName)
+        .replaceAll('{{businessName}}', vars.businessName)
+        .replaceAll('{{startTime}}', vars.startTime)
+        .replaceAll('{{manageUrl}}', vars.manageUrl);
+
+    const emailSubject = replaceVars(tpl.subject);
+    const emailBody = replaceVars(tpl.body);
+    const emailHtml = `<p>${emailBody.replace(/\n/g, '<br/>')}</p>`;
+
+    return { emailSubject, emailBody, emailHtml };
   }
 }
