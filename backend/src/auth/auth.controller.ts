@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Req,
   Res,
@@ -13,6 +14,7 @@ import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import {
   type AuthenticatedRequest,
   JwtCookieGuard,
@@ -70,5 +72,20 @@ export class AuthController {
   @UseGuards(JwtCookieGuard)
   getProfile(@Req() req: AuthenticatedRequest) {
     return this.authService.getProfile(req.user!.sub);
+  }
+
+  @Patch('profile')
+  @UseGuards(JwtCookieGuard)
+  updateProfile(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    return this.authService.updateProfile(req.user!.sub, dto);
+  }
+
+  @Get('cloudinary-signature')
+  @UseGuards(JwtCookieGuard)
+  getCloudinarySignature() {
+    return this.authService.getCloudinarySignature();
   }
 }

@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,6 +14,7 @@ import type { CookieOptions, Response } from 'express';
 import { Model } from 'mongoose';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import {
   ACCESS_TOKEN_COOKIE,
   JwtPayload,
@@ -29,6 +31,9 @@ export interface PublicUser {
   role: string;
   businessId?: string;
   staffId?: string;
+  avatarUrl?: string | null;
+  about?: string;
+  location?: string;
 }
 
 @Injectable()
@@ -168,6 +173,63 @@ export class AuthService {
     return { user: this.toPublicUser(user) };
   }
 
+  async updateProfile(
+    userId: string,
+    dto: UpdateProfileDto,
+  ): Promise<{ user: PublicUser }> {
+    const user = await this.userModel.findById(userId).exec();
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (dto.name !== undefined) {
+      user.name = dto.name.trim();
+    }
+    if (dto.avatarUrl !== undefined) {
+      user.avatarUrl = dto.avatarUrl ? dto.avatarUrl : null;
+    }
+    if (dto.about !== undefined) {
+      user.about = dto.about.trim();
+    }
+    if (dto.location !== undefined) {
+      user.location = dto.location.trim();
+    }
+
+    await user.save();
+    return { user: this.toPublicUser(user) };
+  }
+
+  getCloudinarySignature(): {
+    cloudName: string;
+    apiKey: string;
+    timestamp: number;
+    folder: string;
+    signature: string;
+  } {
+    const cloudName = this.configService.get<string>('CLOUDINARY_CLOUD_NAME');
+    const apiKey = this.configService.get<string>('CLOUDINARY_API_KEY');
+    const apiSecret = this.configService.get<string>('CLOUDINARY_API_SECRET');
+
+    if (!cloudName || !apiKey || !apiSecret) {
+      throw new ServiceUnavailableException(
+        'Cloudinary is not fully configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in backend/.env.',
+      );
+    }
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const folder = 'deskflow/avatars';
+    const paramsToSign = `folder=${folder}&timestamp=${timestamp}${apiSecret}`;
+    const signature = createHash('sha1').update(paramsToSign).digest('hex');
+
+    return {
+      cloudName,
+      apiKey,
+      timestamp,
+      folder,
+      signature,
+    };
+  }
+
   async createOrActivateStaffUser(
     params: {
       name: string;
@@ -282,6 +344,9 @@ export class AuthService {
       role: user.role,
       businessId: user.businessId?.toString(),
       staffId: user.staffId?.toString(),
+      avatarUrl: user.avatarUrl ?? null,
+      about: user.about ?? '',
+      location: user.location ?? '',
     };
   }
 }

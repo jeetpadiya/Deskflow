@@ -28,6 +28,15 @@ export class User {
 
   @Prop({ type: Types.ObjectId, ref: 'Staff', required: false })
   staffId?: Types.ObjectId;
+
+  @Prop({ type: String, default: null })
+  avatarUrl?: string | null;
+
+  @Prop({ type: String, default: '', trim: true })
+  about?: string;
+
+  @Prop({ type: String, default: '', trim: true })
+  location?: string;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
