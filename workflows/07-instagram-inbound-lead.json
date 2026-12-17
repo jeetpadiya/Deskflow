@@ -1,0 +1,80 @@
+{
+  "name": "Deskflow - 07 Instagram DM Inbound Lead",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "deskflow-instagram-inbound",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-instagram-inbound",
+      "name": "Webhook (Instagram DM)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst query = input.query || {};\nconst body = input.body || input;\n\nconst messaging = body?.entry?.[0]?.messaging?.[0];\nconst isEcho = messaging?.message?.is_echo === true;\nif (isEcho) {\n  return [];\n}\n\nconst text = messaging?.message?.text || body?.message || '';\nif (!text) {\n  return [];\n}\n\nconst senderId = messaging?.sender?.id || body?.senderId || '';\nconst handle = body?.handle || '';\nconst name = body?.name || (handle ? `@${handle.replace(/^@/, '')}` : senderId ? `Instagram ${senderId}` : 'Instagram Lead');\nconst businessId = query.businessId || body?.businessId || 'YOUR_BUSINESS_ID';\nconst externalId = messaging?.message?.mid || body?.externalId || '';\n\nreturn [\n  {\n    json: {\n      businessId,\n      name,\n      handle,\n      source: 'instagram',\n      channel: 'instagram',\n      message: text,\n      externalId,\n      externalContactId: senderId || handle\n    }\n  }\n];"
+      },
+      "id": "code-normalize-instagram",
+      "name": "Normalize Instagram DM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/api/leads/inbound",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "deskflow-n8n-callback-key"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"businessId\": $json.businessId,\n  \"name\": $json.name,\n  \"handle\": $json.handle,\n  \"source\": \"instagram\",\n  \"channel\": \"instagram\",\n  \"message\": $json.message,\n  \"externalId\": $json.externalId,\n  \"externalContactId\": $json.externalContactId\n} }}",
+        "options": {}
+      },
+      "id": "http-push-instagram-lead",
+      "name": "Push Lead to Deskflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Webhook (Instagram DM)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Instagram DM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Instagram DM": {
+      "main": [
+        [
+          {
+            "node": "Push Lead to Deskflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

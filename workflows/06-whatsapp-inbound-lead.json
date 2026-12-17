@@ -1,0 +1,80 @@
+{
+  "name": "Deskflow - 06 WhatsApp Inbound Lead",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "deskflow-whatsapp-inbound",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-whatsapp-inbound",
+      "name": "Webhook (WhatsApp)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst query = input.query || {};\nconst body = input.body || input;\n\nconst value = body?.entry?.[0]?.changes?.[0]?.value;\nconst msg = value?.messages?.[0];\nconst contact = value?.contacts?.[0];\n\nconst text = msg?.text?.body || body?.message || '';\nif (!text) {\n  return [];\n}\n\nconst phone = msg?.from || body?.phone || '';\nconst name = contact?.profile?.name || body?.name || (phone ? `WhatsApp ${phone}` : 'WhatsApp Lead');\nconst businessId = query.businessId || body?.businessId || 'YOUR_BUSINESS_ID';\nconst externalId = msg?.id || body?.externalId || '';\n\nreturn [\n  {\n    json: {\n      businessId,\n      name,\n      phone,\n      source: 'whatsapp',\n      channel: 'whatsapp',\n      message: text,\n      externalId,\n      externalContactId: phone\n    }\n  }\n];"
+      },
+      "id": "code-normalize-whatsapp",
+      "name": "Normalize WhatsApp Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5000/api/leads/inbound",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "deskflow-n8n-callback-key"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"businessId\": $json.businessId,\n  \"name\": $json.name,\n  \"phone\": $json.phone,\n  \"source\": \"whatsapp\",\n  \"channel\": \"whatsapp\",\n  \"message\": $json.message,\n  \"externalId\": $json.externalId,\n  \"externalContactId\": $json.externalContactId\n} }}",
+        "options": {}
+      },
+      "id": "http-push-whatsapp-lead",
+      "name": "Push Lead to Deskflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Webhook (WhatsApp)": {
+      "main": [
+        [
+          {
+            "node": "Normalize WhatsApp Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize WhatsApp Lead": {
+      "main": [
+        [
+          {
+            "node": "Push Lead to Deskflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

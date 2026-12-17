@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   ArrowSquareOut,
   CalendarCheck,
+  Camera,
   CaretDown,
   Clock,
   Copy,
@@ -17,8 +18,10 @@ import {
   Plus,
   SignOut,
   SlidersHorizontal,
+  Trash,
   UserCircle,
   Users,
+  X,
 } from "@phosphor-icons/react";
 import {
   applyTheme,
@@ -46,6 +49,17 @@ interface ProfileUser {
   role: string;
   businessId?: string;
   staffId?: string;
+  avatarUrl?: string | null;
+  about?: string;
+  location?: string;
+}
+
+interface CloudinarySignatureResponse {
+  cloudName: string;
+  apiKey: string;
+  timestamp: number;
+  folder: string;
+  signature: string;
 }
 
 type SettingsSection = "general" | "profile" | "team" | "booking" | "policy";
@@ -84,7 +98,7 @@ export default function SettingsPage() {
   const [staffList, setStaffList] = React.useState<StaffItem[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [activeSection, setActiveSection] =
-    React.useState<SettingsSection>("general");
+    React.useState<SettingsSection>("profile");
   const [generalOpen, setGeneralOpen] = React.useState(true);
   const [generalSubTab, setGeneralSubTab] = React.useState<
     "theme" | "templates"
@@ -97,6 +111,21 @@ export default function SettingsPage() {
   >("confirmed");
   const [savingGeneral, setSavingGeneral] = React.useState(false);
   const [savingTheme, setSavingTheme] = React.useState(false);
+
+  // Edit Profile Modal
+  const [profileModalOpen, setProfileModalOpen] = React.useState(false);
+  const [editName, setEditName] = React.useState("");
+  const [editAvatarFile, setEditAvatarFile] = React.useState<File | null>(null);
+  const [editAvatarPreview, setEditAvatarPreview] = React.useState<
+    string | null
+  >(null);
+  const [removeAvatar, setRemoveAvatar] = React.useState(false);
+  const [savingProfile, setSavingProfile] = React.useState(false);
+  const [profileName, setProfileName] = React.useState("");
+  const [profileAbout, setProfileAbout] = React.useState("");
+  const [profileLocation, setProfileLocation] = React.useState("");
+  const [savingInlineProfile, setSavingInlineProfile] = React.useState(false);
+  const avatarInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Team creation form
   const [staffName, setStaffName] = React.useState("");
@@ -121,6 +150,9 @@ export default function SettingsPage() {
         );
         if (!active) return;
         setUser(profileData.user);
+        setProfileName(profileData.user.name);
+        setProfileAbout(profileData.user.about ?? "");
+        setProfileLocation(profileData.user.location ?? "");
 
         const businesses = await apiFetch<Business[]>("/api/businesses");
         if (!active) return;
@@ -425,6 +457,183 @@ export default function SettingsPage() {
     );
   }
 
+  function openProfileModal() {
+    if (!user) return;
+    setEditName(user.name);
+    setEditAvatarFile(null);
+    setEditAvatarPreview(user.avatarUrl ?? null);
+    setRemoveAvatar(false);
+    setProfileModalOpen(true);
+  }
+
+  function closeProfileModal() {
+    if (savingProfile) return;
+    if (editAvatarPreview && editAvatarPreview.startsWith("blob:")) {
+      URL.revokeObjectURL(editAvatarPreview);
+    }
+    setProfileModalOpen(false);
+  }
+
+  function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file (PNG, JPG, WebP, or GIF).");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Image must be smaller than 5 MB.");
+      return;
+    }
+
+    if (editAvatarPreview && editAvatarPreview.startsWith("blob:")) {
+      URL.revokeObjectURL(editAvatarPreview);
+    }
+
+    setEditAvatarFile(file);
+    setEditAvatarPreview(URL.createObjectURL(file));
+    setRemoveAvatar(false);
+  }
+
+  async function handleSaveProfile(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!user) return;
+
+    const trimmedName = editName.trim();
+    if (trimmedName.length < 2) {
+      toast.error("Name must be at least 2 characters.");
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      let nextAvatarUrl: string | null | undefined = undefined;
+
+      if (editAvatarFile) {
+        const sig = await apiFetch<CloudinarySignatureResponse>(
+          "/api/auth/cloudinary-signature",
+        );
+
+        const formData = new FormData();
+        formData.append("file", editAvatarFile);
+        formData.append("api_key", sig.apiKey);
+        formData.append("timestamp", String(sig.timestamp));
+        formData.append("signature", sig.signature);
+        formData.append("folder", sig.folder);
+
+        const uploadRes = await fetch(
+          `https://api.cloudinary.com/v1_1/${sig.cloudName}/image/upload`,
+          {
+            method: "POST",
+            body: formData,
+          },
+        );
+        const uploadData = (await uploadRes.json().catch(() => ({}))) as {
+          secure_url?: string;
+          error?: { message?: string };
+        };
+
+        if (!uploadRes.ok || !uploadData.secure_url) {
+          throw new Error(
+            uploadData.error?.message || "Cloudinary image upload failed.",
+          );
+        }
+
+        nextAvatarUrl = uploadData.secure_url;
+      } else if (removeAvatar) {
+        nextAvatarUrl = null;
+      }
+
+      const updated = await apiFetch<{ user: ProfileUser }>(
+        "/api/auth/profile",
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: trimmedName,
+            ...(nextAvatarUrl !== undefined ? { avatarUrl: nextAvatarUrl } : {}),
+          }),
+        },
+      );
+
+      setUser(updated.user);
+      setProfileName(updated.user.name);
+      setProfileAbout(updated.user.about ?? "");
+      setProfileLocation(updated.user.location ?? "");
+      if (editAvatarPreview && editAvatarPreview.startsWith("blob:")) {
+        URL.revokeObjectURL(editAvatarPreview);
+      }
+      setProfileModalOpen(false);
+      toast.success("Profile updated.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not update profile.",
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleInlineProfileSubmit(
+    e: React.FormEvent<HTMLFormElement>,
+  ) {
+    e.preventDefault();
+    if (!user) return;
+    const trimmedName = profileName.trim();
+    if (trimmedName.length < 2) {
+      toast.error("Full name must be at least 2 characters.");
+      return;
+    }
+
+    setSavingInlineProfile(true);
+    try {
+      const updated = await apiFetch<{ user: ProfileUser }>(
+        "/api/auth/profile",
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: trimmedName,
+            about: profileAbout.trim(),
+            location: profileLocation.trim(),
+          }),
+        },
+      );
+      setUser(updated.user);
+      setProfileName(updated.user.name);
+      setProfileAbout(updated.user.about ?? "");
+      setProfileLocation(updated.user.location ?? "");
+      toast.success("Profile updated.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not update profile.",
+      );
+    } finally {
+      setSavingInlineProfile(false);
+    }
+  }
+
+  async function handleRemoveAvatarDirect() {
+    if (!user || !user.avatarUrl) return;
+    setSavingInlineProfile(true);
+    try {
+      const updated = await apiFetch<{ user: ProfileUser }>(
+        "/api/auth/profile",
+        {
+          method: "PATCH",
+          body: JSON.stringify({ avatarUrl: null }),
+        },
+      );
+      setUser(updated.user);
+      toast.success("Profile picture removed.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not remove photo.",
+      );
+    } finally {
+      setSavingInlineProfile(false);
+    }
+  }
+
   const isOwner = user.role === "owner";
 
   const navItems: {
@@ -433,8 +642,8 @@ export default function SettingsPage() {
     icon: typeof UserCircle;
     ownerOnly?: boolean;
   }[] = [
-    { id: "general", label: "General", icon: SlidersHorizontal },
     { id: "profile", label: "Profile", icon: UserCircle },
+    { id: "general", label: "General", icon: SlidersHorizontal },
     { id: "team", label: "Team and staff", icon: Users, ownerOnly: true },
     { id: "booking", label: "Booking links", icon: LinkSimple },
     { id: "policy", label: "Cancellation policy", icon: Clock, ownerOnly: true },
@@ -907,62 +1116,209 @@ export default function SettingsPage() {
             )}
 
             {activeSection === "profile" && (
-              <Card className="p-6">
-                <div className="flex flex-col gap-6">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="heading-5 text-white">Profile</h2>
+                    <p className="body-6 text-[#9B9B9B]">
+                      Manage settings for your Deskflow profile
+                    </p>
+                  </div>
+                  <Badge className="font-mono">{user.role}</Badge>
+                </div>
+
+                <Card className="p-6">
+                  <form
+                    onSubmit={handleInlineProfileSubmit}
+                    className="flex flex-col gap-5"
+                  >
+                    {/* Profile picture */}
                     <div className="flex items-center gap-4">
-                      <div className="title-1 flex h-14 w-14 items-center justify-center rounded-full border border-[#313131] bg-[#1F1F1F] text-white">
-                        {getInitials(user.name)}
+                      <button
+                        type="button"
+                        onClick={openProfileModal}
+                        title="Upload avatar"
+                        className="group relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#313131] bg-[#1F1F1F] text-white cursor-pointer"
+                      >
+                        {user.avatarUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={user.avatarUrl}
+                            alt={user.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span className="title-1">
+                            {getInitials(user.name)}
+                          </span>
+                        )}
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
+                          <Camera size={18} weight="bold" />
+                        </span>
+                      </button>
+
+                      <div className="flex flex-col gap-2">
+                        <span className="title-4 text-white">
+                          Profile picture
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={openProfileModal}
+                          >
+                            Upload avatar
+                          </Button>
+                          {user.avatarUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveAvatarDirect()}
+                              disabled={savingInlineProfile}
+                              className="title-5 text-[#9B9B9B] transition-colors hover:text-white cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-col gap-1">
-                        <h2 className="heading-5 text-white">{user.name}</h2>
-                        <span className="body-6 text-[#9B9B9B]">
-                          {user.email}
+                    </div>
+
+                    {/* Username / Booking slug */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="profile-username"
+                        className="title-4 text-white"
+                      >
+                        Username
+                      </label>
+                      <div className="flex h-11 items-center overflow-hidden rounded-lg border border-[#313131] bg-[#1F1F1F]">
+                        <span className="flex h-full items-center border-r border-[#313131] bg-[#181818] px-3 font-mono text-sm text-[#9B9B9B]">
+                          deskflow/
+                        </span>
+                        <input
+                          id="profile-username"
+                          value={
+                            business?.slug ??
+                            user.businessName
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, "-")
+                          }
+                          readOnly
+                          className="h-full w-full bg-transparent px-3 text-sm text-white outline-none"
+                        />
+                      </div>
+                      <p className="caption-4 text-[#9B9B9B]">
+                        Tip: Share your public booking page at{" "}
+                        <span className="font-mono text-white">
+                          /{business?.slug ?? "your-slug"}/book
+                        </span>
+                        .
+                      </p>
+                    </div>
+
+                    {/* Full name */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="profile-full-name"
+                        className="title-4 text-white"
+                      >
+                        Full name
+                      </label>
+                      <Input
+                        id="profile-full-name"
+                        value={profileName}
+                        onChange={(e) => setProfileName(e.target.value)}
+                        placeholder="Your full name"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                      />
+                    </div>
+
+                    {/* Email */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="profile-email"
+                        className="title-4 text-white"
+                      >
+                        Email
+                      </label>
+                      <div className="flex h-11 items-center justify-between gap-2 rounded-lg border border-[#313131] bg-[#1F1F1F] px-3">
+                        <input
+                          id="profile-email"
+                          value={user.email}
+                          readOnly
+                          className="w-full bg-transparent text-sm text-white outline-none"
+                        />
+                        <span className="shrink-0 rounded-md bg-[#2563EB]/20 px-2 py-0.5 text-xs font-medium text-[#60A5FA]">
+                          Primary
                         </span>
                       </div>
                     </div>
 
-                    <Badge className="font-mono">{user.role}</Badge>
-                  </div>
-
-                  <div className="grid gap-4 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4 sm:grid-cols-2">
-                    <div className="flex flex-col gap-1">
-                      <span className="caption-4 text-[#9B9B9B]">Full name</span>
-                      <span className="title-4 text-white">{user.name}</span>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <span className="caption-4 text-[#9B9B9B]">
-                        Email address
-                      </span>
-                      <span className="title-4 text-white">{user.email}</span>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <span className="caption-4 text-[#9B9B9B]">
-                        Workspace name
-                      </span>
-                      <span className="title-4 text-white">
-                        {business?.name ?? user.businessName}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <span className="caption-4 text-[#9B9B9B]">Timezone</span>
-                      <div className="flex items-center gap-2 text-white">
-                        <Globe
-                          size={14}
-                          weight="bold"
-                          className="text-[#9B9B9B]"
+                    {/* About */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="profile-about"
+                        className="title-4 text-white"
+                      >
+                        About
+                      </label>
+                      <div className="overflow-hidden rounded-lg border border-[#313131] bg-[#1F1F1F] focus-within:border-[#4A4A4A]">
+                        <div className="flex items-center justify-between border-b border-[#313131] bg-[#181818] px-3 py-2 text-xs text-[#9B9B9B]">
+                          <span>Bio</span>
+                          <span className="font-mono">
+                            {profileAbout.length}/500
+                          </span>
+                        </div>
+                        <textarea
+                          id="profile-about"
+                          rows={4}
+                          maxLength={500}
+                          value={profileAbout}
+                          onChange={(e) => setProfileAbout(e.target.value)}
+                          placeholder="Tell customers a little about yourself or your practice..."
+                          className="w-full resize-y bg-transparent p-3 text-sm text-white placeholder:text-[#737373] outline-none"
                         />
-                        <span className="title-4 font-mono">
+                      </div>
+                    </div>
+
+                    {/* Location */}
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="profile-location"
+                        className="title-4 text-white"
+                      >
+                        Location
+                      </label>
+                      <Input
+                        id="profile-location"
+                        value={profileLocation}
+                        onChange={(e) => setProfileLocation(e.target.value)}
+                        placeholder="London, UK"
+                        maxLength={120}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-[#313131] pt-4">
+                      <div className="flex items-center gap-2 text-xs text-[#9B9B9B]">
+                        <Globe size={14} weight="bold" />
+                        <span className="font-mono">
                           {business?.timezone ?? "UTC"}
                         </span>
                       </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={savingInlineProfile}
+                      >
+                        {savingInlineProfile ? "Updating..." : "Update"}
+                      </Button>
                     </div>
-                  </div>
-                </div>
-              </Card>
+                  </form>
+                </Card>
+              </div>
             )}
 
             {activeSection === "team" && isOwner && (
@@ -1360,6 +1716,151 @@ export default function SettingsPage() {
           </div>
         </div>
       </main>
+
+      {profileModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-profile-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#313131] bg-[#181818] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 id="edit-profile-title" className="heading-5 text-white">
+                Edit profile
+              </h2>
+              <button
+                type="button"
+                onClick={closeProfileModal}
+                disabled={savingProfile}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-[#9B9B9B] transition-colors hover:bg-[#272727] hover:text-white cursor-pointer"
+              >
+                <X size={18} weight="bold" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveProfile}
+              className="mt-5 flex flex-col gap-5"
+            >
+              <div className="flex items-center gap-4">
+                <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#313131] bg-[#1F1F1F] text-white">
+                  {editAvatarPreview && !removeAvatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={editAvatarPreview}
+                      alt={editName || user.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="heading-5">
+                      {getInitials(editName || user.name)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={handleAvatarFileChange}
+                    className="hidden"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => avatarInputRef.current?.click()}
+                      disabled={savingProfile}
+                    >
+                      <Camera size={14} weight="bold" />
+                      <span>
+                        {editAvatarPreview && !removeAvatar
+                          ? "Change photo"
+                          : "Upload photo"}
+                      </span>
+                    </Button>
+                    {editAvatarPreview && !removeAvatar && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditAvatarFile(null);
+                          setEditAvatarPreview(null);
+                          setRemoveAvatar(true);
+                          if (avatarInputRef.current) {
+                            avatarInputRef.current.value = "";
+                          }
+                        }}
+                        disabled={savingProfile}
+                      >
+                        <Trash size={14} weight="bold" />
+                        <span>Remove</span>
+                      </Button>
+                    )}
+                  </div>
+                  <span className="caption-4 text-[#9B9B9B]">
+                    PNG, JPG, WebP or GIF up to 5 MB.
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label htmlFor="edit-profile-name" className="title-4 text-white">
+                  Full name
+                </label>
+                <Input
+                  id="edit-profile-name"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Your name"
+                  required
+                  minLength={2}
+                  maxLength={80}
+                />
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="edit-profile-email"
+                  className="title-4 text-[#9B9B9B]"
+                >
+                  Email address
+                </label>
+                <Input
+                  id="edit-profile-email"
+                  value={user.email}
+                  disabled
+                  className="opacity-60"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={closeProfileModal}
+                  disabled={savingProfile}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={savingProfile}>
+                  {savingProfile
+                    ? editAvatarFile
+                      ? "Uploading & saving..."
+                      : "Saving..."
+                    : "Save changes"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
