@@ -162,3 +162,60 @@ body {
     color: transparent;
   }
 }
+
+/* Light / White theme overrides */
+html.light,
+html.light body {
+  background-color: #ffffff;
+  color: #111111;
+}
+
+html.light .bg-\[\#000000\],
+html.light .bg-\[\#000000\]\/95 {
+  background-color: #ffffff !important;
+}
+
+html.light .bg-\[\#181818\],
+html.light .bg-\[\#181818\]\/80 {
+  background-color: #f7f7f8 !important;
+}
+
+html.light .bg-\[\#1F1F1F\],
+html.light .bg-\[\#131209\] {
+  background-color: #efefef !important;
+}
+
+html.light .bg-\[\#272727\] {
+  background-color: #e4e4e7 !important;
+}
+
+html.light .border-\[\#313131\] {
+  border-color: #d4d4d8 !important;
+}
+
+html.light .border-white {
+  border-color: #111111 !important;
+}
+
+html.light .text-white {
+  color: #111111 !important;
+}
+
+html.light .text-\[\#9B9B9B\] {
+  color: #52525b !important;
+}
+
+html.light .bg-white {
+  background-color: #111111 !important;
+}
+
+html.light .text-black {
+  color: #ffffff !important;
+}
+
+html.light .hero-heading-gradient {
+  background-image: linear-gradient(90deg, #000000 0%, #666666 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+}

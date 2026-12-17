@@ -5,20 +5,22 @@ import Link from "next/link";
 import { toast } from "sonner";
 import {
   ArrowClockwise,
+  ArrowUpRight,
   CalendarCheck,
   Copy,
+  GearSix,
   Lightning,
   ListChecks,
   PaperPlaneTilt,
   Plus,
-  UserCircle,
+  SquaresFour,
   Users,
 } from "@phosphor-icons/react";
+import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { ApiError, apiFetch } from "@/lib/api";
 import type {
   AppointmentItem,
@@ -32,37 +34,48 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type TabId =
-  | "overview"
-  | "appointments"
-  | "leads"
-  | "services"
-  | "staff"
-  | "automations";
+interface SessionUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  businessId?: string;
+  staffId?: string;
+}
 
-const TABS: { id: TabId; label: string }[] = [
+type TabId = "overview" | "appointments" | "leads" | "services" | "automations";
+
+const OWNER_TABS: { id: TabId; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "appointments", label: "Appointments" },
   { id: "leads", label: "Leads" },
   { id: "services", label: "Services" },
-  { id: "staff", label: "Staff" },
   { id: "automations", label: "Automations" },
+];
+
+const STAFF_TABS: { id: TabId; label: string }[] = [
+  { id: "appointments", label: "My appointments" },
+  { id: "services", label: "My services" },
 ];
 
 export default function DashboardPage() {
   const [authRequired, setAuthRequired] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
+  const [sessionUser, setSessionUser] = React.useState<SessionUser | null>(
+    null,
+  );
   const [activeTab, setActiveTab] = React.useState<TabId>("overview");
 
   const [business, setBusiness] = React.useState<Business | null>(null);
   const [services, setServices] = React.useState<ServiceItem[]>([]);
-  const [staffList, setStaffList] = React.useState<StaffItem[]>([]);
   const [appointments, setAppointments] = React.useState<AppointmentItem[]>([]);
   const [leads, setLeads] = React.useState<LeadItem[]>([]);
   const [logs, setLogs] = React.useState<AutomationLogItem[]>([]);
 
   // Filters & search
-  const [apptFilter, setApptFilter] = React.useState<AppointmentStatus | "all">("all");
+  const [apptFilter, setApptFilter] = React.useState<AppointmentStatus | "all">(
+    "all",
+  );
   const [apptSearch, setApptSearch] = React.useState("");
   const [leadFilter, setLeadFilter] = React.useState<LeadStatus | "all">("all");
   const [leadSearch, setLeadSearch] = React.useState("");
@@ -84,43 +97,70 @@ export default function DashboardPage() {
   const [svcDesc, setSvcDesc] = React.useState("");
   const [creatingSvc, setCreatingSvc] = React.useState(false);
 
-  // Staff creation form
-  const [staffName, setStaffName] = React.useState("");
-  const [staffRole, setStaffRole] = React.useState("");
-  const [staffEmail, setStaffEmail] = React.useState("");
-  const [creatingStaff, setCreatingStaff] = React.useState(false);
-
   const [testingWebhook, setTestingWebhook] = React.useState(false);
 
-  const loadWorkspaceData = React.useCallback(async (selected: Business) => {
-    const id = selected._id;
-    const [svcData, staffData, apptData, leadData, logData] = await Promise.all([
-      apiFetch<ServiceItem[]>(
-        `/api/services?businessId=${id}&includeInactive=true`,
-      ),
-      apiFetch<StaffItem[]>(`/api/staff?businessId=${id}&includeInactive=true`),
-      apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
-      apiFetch<LeadItem[]>(`/api/leads?businessId=${id}`),
-      apiFetch<AutomationLogItem[]>(`/api/automation/logs?businessId=${id}`),
-    ]);
-    setServices(svcData);
-    setStaffList(staffData);
-    setAppointments(apptData);
-    setLeads(leadData);
-    setLogs(logData);
-  }, []);
+  const loadWorkspaceData = React.useCallback(
+    async (selected: Business, currentUser: SessionUser | null) => {
+      const id = selected._id;
+      const isStaff = currentUser?.role === "staff";
+
+      if (isStaff) {
+        const [svcData, apptData, staffProfile] = await Promise.all([
+          apiFetch<ServiceItem[]>(`/api/services?businessId=${id}`),
+          apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
+          currentUser?.staffId
+            ? apiFetch<StaffItem>(`/api/staff/${currentUser.staffId}`)
+            : Promise.resolve(null),
+        ]);
+
+        const allowedIds = staffProfile?.serviceIds ?? [];
+        const scopedServices =
+          allowedIds.length > 0
+            ? svcData.filter((svc) => allowedIds.includes(svc._id))
+            : svcData;
+
+        setServices(scopedServices);
+        setAppointments(apptData);
+        return;
+      }
+
+      const [svcData, apptData, leadData, logData] = await Promise.all([
+        apiFetch<ServiceItem[]>(
+          `/api/services?businessId=${id}&includeInactive=true`,
+        ),
+        apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
+        apiFetch<LeadItem[]>(`/api/leads?businessId=${id}`),
+        apiFetch<AutomationLogItem[]>(`/api/automation/logs?businessId=${id}`),
+      ]);
+      setServices(svcData);
+      setAppointments(apptData);
+      setLeads(leadData);
+      setLogs(logData);
+    },
+    [],
+  );
 
   React.useEffect(() => {
     let active = true;
 
     async function init() {
       try {
+        const profileRes = await apiFetch<{ user: SessionUser }>(
+          "/api/auth/profile",
+        );
+        if (!active) return;
+        const currentUser = profileRes.user;
+        setSessionUser(currentUser);
+        if (currentUser.role === "staff") {
+          setActiveTab("appointments");
+        }
+
         const businesses = await apiFetch<Business[]>("/api/businesses");
         if (!active) return;
         const first = businesses[0] ?? null;
         setBusiness(first);
         if (first) {
-          await loadWorkspaceData(first);
+          await loadWorkspaceData(first, currentUser);
         }
       } catch (err) {
         if (!active) return;
@@ -170,7 +210,7 @@ export default function DashboardPage() {
       });
       setBusiness(created);
       toast.success(`Workspace created for ${created.name}.`);
-      await loadWorkspaceData(created);
+      await loadWorkspaceData(created, sessionUser);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Unable to create business.",
@@ -232,7 +272,7 @@ export default function DashboardPage() {
         prev.map((item) => (item._id === id ? updated : item)),
       );
       toast.success(`Appointment marked ${status.replace("_", " ")}.`);
-      if (business) {
+      if (business && sessionUser?.role === "owner") {
         const refreshedLogs = await apiFetch<AutomationLogItem[]>(
           `/api/automation/logs?businessId=${business._id}`,
         );
@@ -293,70 +333,6 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleCreateStaff(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!business) return;
-    if (staffName.trim().length < 2) {
-      toast.error("Enter a staff member name.");
-      return;
-    }
-
-    setCreatingStaff(true);
-    try {
-      const created = await apiFetch<StaffItem>("/api/staff", {
-        method: "POST",
-        body: JSON.stringify({
-          businessId: business._id,
-          name: staffName.trim(),
-          roleTitle: staffRole.trim() || undefined,
-          email: staffEmail.trim() || undefined,
-        }),
-      });
-      setStaffList((prev) => [...prev, created]);
-      setStaffName("");
-      setStaffRole("");
-      setStaffEmail("");
-      toast.success(`${created.name} added to team.`);
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Unable to add staff member.",
-      );
-    } finally {
-      setCreatingStaff(false);
-    }
-  }
-
-  async function handleToggleStaff(member: StaffItem) {
-    try {
-      const updated = await apiFetch<StaffItem>(`/api/staff/${member._id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ isActive: !member.isActive }),
-      });
-      setStaffList((prev) =>
-        prev.map((item) => (item._id === member._id ? updated : item)),
-      );
-      toast.success(
-        updated.isActive ? `${updated.name} activated.` : `${updated.name} paused.`,
-      );
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to update staff.",
-      );
-    }
-  }
-
-  async function handleDeleteStaff(id: string, name: string) {
-    try {
-      await apiFetch(`/api/staff/${id}`, { method: "DELETE" });
-      setStaffList((prev) => prev.filter((item) => item._id !== id));
-      toast.success(`${name} removed.`);
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to remove staff.",
-      );
-    }
-  }
-
   async function handleSendTestWebhook() {
     if (!business) return;
     const targetUrl =
@@ -379,9 +355,7 @@ export default function DashboardPage() {
       setLogs(refreshedLogs);
       toast.success("Test event dispatched to n8n.");
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Test webhook failed.",
-      );
+      toast.error(err instanceof Error ? err.message : "Test webhook failed.");
     } finally {
       setTestingWebhook(false);
     }
@@ -419,8 +393,8 @@ export default function DashboardPage() {
         <Card className="flex max-w-md flex-col items-start gap-4 p-8">
           <h1 className="heading-4 text-white">Sign in required</h1>
           <p className="body-6 text-[#9B9B9B]">
-            Sign in with your Deskflow account to manage appointments, leads,
-            and n8n automations.
+            Sign in with your Deskflow account to manage appointments and
+            services.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button asChild size="md">
@@ -435,7 +409,29 @@ export default function DashboardPage() {
     );
   }
 
+  const isOwner = sessionUser?.role !== "staff";
+  const visibleTabs = isOwner ? OWNER_TABS : STAFF_TABS;
+
   if (!business) {
+    if (!isOwner) {
+      return (
+        <main
+          id="main-content"
+          className="flex min-h-screen items-center justify-center bg-[#000000] px-4 py-12 text-white"
+        >
+          <Card className="flex max-w-md flex-col items-start gap-4 p-8">
+            <h1 className="heading-4 text-white">Workspace unavailable</h1>
+            <p className="body-6 text-[#9B9B9B]">
+              Ask your business owner to complete workspace setup.
+            </p>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/settings">Settings</Link>
+            </Button>
+          </Card>
+        </main>
+      );
+    }
+
     return (
       <main
         id="main-content"
@@ -532,67 +528,154 @@ export default function DashboardPage() {
     );
   }
 
+  const tabMeta: Record<
+    TabId,
+    { icon: React.ReactNode; count?: number }
+  > = {
+    overview: {
+      icon: <SquaresFour size={16} weight="bold" />,
+    },
+    appointments: {
+      icon: <CalendarCheck size={16} weight="bold" />,
+      count: appointments.length,
+    },
+    leads: {
+      icon: <Users size={16} weight="bold" />,
+      count: leads.length,
+    },
+    services: {
+      icon: <ListChecks size={16} weight="bold" />,
+      count: services.length,
+    },
+    automations: {
+      icon: <Lightning size={16} weight="bold" />,
+      count: logs.length,
+    },
+  };
+
+  function handleCopyBookingUrl() {
+    if (!business) return;
+    const url = `${window.location.origin}/${business.slug}/book`;
+    void navigator.clipboard.writeText(url);
+    toast.success("Booking link copied.");
+  }
+
   return (
     <div className="min-h-screen bg-[#000000] text-white">
-      <header className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-4 px-4 py-6">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/"
-            className="flex items-center gap-2 rounded-lg px-2 py-1 text-white hover:opacity-80"
-          >
-            <CalendarCheck size={20} weight="bold" />
-            <span className="title-3">{business.name}</span>
-          </Link>
-          <Badge className="font-mono">/{business.slug}</Badge>
-        </div>
+      <header className="sticky top-0 z-30 border-b border-[#313131] bg-[#000000]/85 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-[1120px] flex-col px-4">
+          {/* Top workspace bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <Link
+                href="/"
+                className="flex items-center gap-2.5 rounded-lg text-white transition-opacity hover:opacity-85"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#313131] bg-[#181818] text-white">
+                  <CalendarCheck size={17} weight="bold" />
+                </span>
+                <span className="title-3 truncate font-semibold">
+                  {business.name}
+                </span>
+              </Link>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="secondary" size="sm">
-            <Link href={`/${business.slug}/book`}>Public booking</Link>
-          </Button>
-          <Button asChild variant="secondary" size="sm">
-            <Link href={`/${business.slug}/contact`}>Lead form</Link>
-          </Button>
-          <Button asChild variant="ghost" size="sm">
-            <Link href="/profile">
-              <UserCircle size={16} weight="bold" />
-              <span>Profile</span>
-            </Link>
-          </Button>
+              <div className="hidden items-center gap-1.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={handleCopyBookingUrl}
+                  title="Copy public booking link"
+                  className="caption-4 inline-flex items-center gap-1.5 rounded-md border border-[#313131] bg-[#181818] px-2.5 py-1 font-mono text-[#9B9B9B] transition-colors hover:border-[#4A4A4A] hover:text-white cursor-pointer"
+                >
+                  <span>/{business.slug}</span>
+                  <Copy size={12} weight="bold" />
+                </button>
+                <Badge className="font-mono">
+                  {isOwner ? "Owner" : "Staff"}
+                </Badge>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="secondary" size="sm">
+                <Link
+                  href={`/${business.slug}/book`}
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <span>Booking page</span>
+                  <ArrowUpRight size={14} weight="bold" />
+                </Link>
+              </Button>
+              {isOwner && (
+                <Button asChild variant="secondary" size="sm">
+                  <Link
+                    href={`/${business.slug}/contact`}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span>Lead form</span>
+                    <ArrowUpRight size={14} weight="bold" />
+                  </Link>
+                </Button>
+              )}
+              <Button asChild variant="ghost" size="sm">
+                <Link
+                  href="/settings"
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <GearSix size={16} weight="bold" />
+                  <span>Settings</span>
+                </Link>
+              </Button>
+            </div>
+          </div>
+
+          {/* Section navigation tabs */}
+          <nav
+            aria-label="Dashboard sections"
+            className="-mb-px flex items-center gap-1 overflow-x-auto"
+          >
+            {visibleTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              const meta = tabMeta[tab.id];
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "title-4 inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-sm transition-colors duration-200 cursor-pointer",
+                    active
+                      ? "border-white text-white"
+                      : "border-transparent text-[#9B9B9B] hover:border-[#313131] hover:text-white",
+                  )}
+                >
+                  {meta.icon}
+                  <span>{tab.label}</span>
+                  {typeof meta.count === "number" && (
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none",
+                        active
+                          ? "bg-white text-black"
+                          : "bg-[#1F1F1F] text-[#9B9B9B]",
+                      )}
+                    >
+                      {meta.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
       <main
         id="main-content"
-        className="mx-auto flex w-full max-w-[1120px] flex-col gap-8 px-4 pb-16"
+        className="mx-auto flex w-full max-w-[1120px] flex-col gap-8 px-4 pt-8 pb-16"
       >
-        {/* Tabs */}
-        <nav
-          aria-label="Dashboard sections"
-          className="flex flex-wrap gap-2 rounded-2xl border border-[#313131] bg-[#181818] p-2"
-        >
-          {TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "title-4 rounded-lg px-3 py-2 transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer",
-                  active
-                    ? "bg-white text-black"
-                    : "text-[#9B9B9B] hover:bg-[#272727] hover:text-white",
-                )}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
 
-        {/* Overview Tab */}
-        {activeTab === "overview" && (
+        {/* Overview Tab (Owner only) */}
+        {activeTab === "overview" && isOwner && (
           <div className="flex flex-col gap-6">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Card className="p-6">
@@ -702,7 +785,9 @@ export default function DashboardPage() {
             <Card className="p-6">
               <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="heading-5 text-white">Appointments</h2>
+                  <h2 className="heading-5 text-white">
+                    {isOwner ? "Appointments" : "My assigned appointments"}
+                  </h2>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
                       placeholder="Search customer..."
@@ -713,7 +798,9 @@ export default function DashboardPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => void loadWorkspaceData(business)}
+                      onClick={() =>
+                        void loadWorkspaceData(business, sessionUser)
+                      }
                     >
                       <ArrowClockwise size={14} weight="bold" />
                       <span>Refresh</span>
@@ -723,12 +810,20 @@ export default function DashboardPage() {
 
                 <div className="flex flex-wrap gap-2">
                   {(
-                    ["all", "confirmed", "completed", "cancelled", "no_show"] as const
+                    [
+                      "all",
+                      "confirmed",
+                      "completed",
+                      "cancelled",
+                      "no_show",
+                    ] as const
                   ).map((statusOption) => (
                     <Button
                       key={statusOption}
                       size="xsm"
-                      variant={apptFilter === statusOption ? "default" : "secondary"}
+                      variant={
+                        apptFilter === statusOption ? "default" : "secondary"
+                      }
                       onClick={() => setApptFilter(statusOption)}
                     >
                       {statusOption.replace("_", " ")}
@@ -740,18 +835,21 @@ export default function DashboardPage() {
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
                     <p className="title-3 text-white">No matching appointments</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
-                      Share /{business.slug}/book so customers can book open slots.
+                      Share /{business.slug}/book so customers can book open
+                      slots.
                     </p>
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3">
                     {filteredAppts.map((appt) => {
                       const serviceObj =
-                        typeof appt.serviceId === "object" && appt.serviceId !== null
+                        typeof appt.serviceId === "object" &&
+                        appt.serviceId !== null
                           ? appt.serviceId
                           : null;
                       const staffObj =
-                        typeof appt.staffId === "object" && appt.staffId !== null
+                        typeof appt.staffId === "object" &&
+                        appt.staffId !== null
                           ? appt.staffId
                           : null;
                       return (
@@ -766,7 +864,7 @@ export default function DashboardPage() {
                               </span>
                               {serviceObj && (
                                 <Badge>
-                                  {serviceObj.name} · ${serviceObj.price}
+                                  {serviceObj.name} · ₹{serviceObj.price}
                                 </Badge>
                               )}
                               {staffObj && <Badge>{staffObj.name}</Badge>}
@@ -791,16 +889,26 @@ export default function DashboardPage() {
 
                           <div className="flex flex-wrap gap-2">
                             {(
-                              ["confirmed", "completed", "cancelled", "no_show"] as const
+                              [
+                                "confirmed",
+                                "completed",
+                                "cancelled",
+                                "no_show",
+                              ] as const
                             ).map((nextStatus) => (
                               <Button
                                 key={nextStatus}
                                 size="xsm"
                                 variant={
-                                  appt.status === nextStatus ? "default" : "secondary"
+                                  appt.status === nextStatus
+                                    ? "default"
+                                    : "secondary"
                                 }
                                 onClick={() =>
-                                  void handleAppointmentStatus(appt._id, nextStatus)
+                                  void handleAppointmentStatus(
+                                    appt._id,
+                                    nextStatus,
+                                  )
                                 }
                               >
                                 {nextStatus.replace("_", " ")}
@@ -817,8 +925,8 @@ export default function DashboardPage() {
           );
         })()}
 
-        {/* Leads Tab */}
-        {activeTab === "leads" && (() => {
+        {/* Leads Tab (Owner only) */}
+        {activeTab === "leads" && isOwner && (() => {
           const query = leadSearch.trim().toLowerCase();
           const filteredLeads = leads.filter((lead) => {
             if (leadFilter !== "all" && lead.status !== leadFilter) return false;
@@ -845,7 +953,9 @@ export default function DashboardPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => void loadWorkspaceData(business)}
+                      onClick={() =>
+                        void loadWorkspaceData(business, sessionUser)
+                      }
                     >
                       <ArrowClockwise size={14} weight="bold" />
                       <span>Refresh</span>
@@ -860,7 +970,9 @@ export default function DashboardPage() {
                     <Button
                       key={statusOption}
                       size="xsm"
-                      variant={leadFilter === statusOption ? "default" : "secondary"}
+                      variant={
+                        leadFilter === statusOption ? "default" : "secondary"
+                      }
                       onClick={() => setLeadFilter(statusOption)}
                     >
                       {statusOption}
@@ -872,7 +984,8 @@ export default function DashboardPage() {
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
                     <p className="title-3 text-white">No matching leads</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
-                      Share /{business.slug}/contact to capture inquiries and trigger n8n.
+                      Share /{business.slug}/contact to capture inquiries and
+                      trigger n8n.
                     </p>
                   </div>
                 ) : (
@@ -884,12 +997,15 @@ export default function DashboardPage() {
                       >
                         <div className="flex flex-col gap-1">
                           <div className="flex items-center gap-2">
-                            <span className="title-3 text-white">{lead.name}</span>
+                            <span className="title-3 text-white">
+                              {lead.name}
+                            </span>
                             <Badge className="font-mono">{lead.source}</Badge>
                             <Badge className="font-mono">{lead.status}</Badge>
                           </div>
                           <span className="caption-2 text-[#9B9B9B]">
-                            {lead.email ?? "No email"} · {lead.phone ?? "No phone"}
+                            {lead.email ?? "No email"} ·{" "}
+                            {lead.phone ?? "No phone"}
                           </span>
                           {lead.message && (
                             <p className="body-6 text-white">{lead.message}</p>
@@ -898,13 +1014,21 @@ export default function DashboardPage() {
 
                         <div className="flex flex-wrap gap-2">
                           {(
-                            ["new", "contacted", "qualified", "booked", "lost"] as const
+                            [
+                              "new",
+                              "contacted",
+                              "qualified",
+                              "booked",
+                              "lost",
+                            ] as const
                           ).map((nextStatus) => (
                             <Button
                               key={nextStatus}
                               size="xsm"
                               variant={
-                                lead.status === nextStatus ? "default" : "secondary"
+                                lead.status === nextStatus
+                                  ? "default"
+                                  : "secondary"
                               }
                               onClick={() =>
                                 void handleLeadStatus(lead._id, nextStatus)
@@ -926,100 +1050,109 @@ export default function DashboardPage() {
         {/* Services Tab */}
         {activeTab === "services" && (
           <div className="grid gap-6 lg:grid-cols-12">
-            <Card className="p-6 lg:col-span-5">
-              <form onSubmit={handleCreateService} className="flex flex-col gap-4">
-                <h2 className="heading-5 text-white">Add a service</h2>
+            {isOwner && (
+              <Card className="p-6 lg:col-span-5">
+                <form
+                  onSubmit={handleCreateService}
+                  className="flex flex-col gap-4"
+                >
+                  <h2 className="heading-5 text-white">Add a service</h2>
 
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="svc-name" className="title-4 text-white">
-                    Service name
-                  </label>
-                  <Input
-                    id="svc-name"
-                    placeholder="Dental Cleaning"
-                    value={svcName}
-                    onChange={(e) => setSvcName(e.target.value)}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="flex flex-col gap-2">
-                    <label htmlFor="svc-dur" className="title-5 text-white">
-                      Minutes
+                    <label htmlFor="svc-name" className="title-4 text-white">
+                      Service name
                     </label>
                     <Input
-                      id="svc-dur"
-                      type="number"
-                      min={5}
-                      value={svcDuration}
-                      onChange={(e) => setSvcDuration(e.target.value)}
+                      id="svc-name"
+                      placeholder="Dental Cleaning"
+                      value={svcName}
+                      onChange={(e) => setSvcName(e.target.value)}
                     />
                   </div>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="flex flex-col gap-2">
+                      <label htmlFor="svc-dur" className="title-5 text-white">
+                        Minutes
+                      </label>
+                      <Input
+                        id="svc-dur"
+                        type="number"
+                        min={5}
+                        value={svcDuration}
+                        onChange={(e) => setSvcDuration(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <label htmlFor="svc-buf" className="title-5 text-white">
+                        Buffer
+                      </label>
+                      <Input
+                        id="svc-buf"
+                        type="number"
+                        min={0}
+                        value={svcBuffer}
+                        onChange={(e) => setSvcBuffer(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <label htmlFor="svc-price" className="title-5 text-white">
+                        Price (₹)
+                      </label>
+                      <Input
+                        id="svc-price"
+                        type="number"
+                        min={0}
+                        value={svcPrice}
+                        onChange={(e) => setSvcPrice(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <label htmlFor="svc-dep" className="title-5 text-white">
+                        Deposit (₹)
+                      </label>
+                      <Input
+                        id="svc-dep"
+                        type="number"
+                        min={0}
+                        value={svcDeposit}
+                        onChange={(e) => setSvcDeposit(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
                   <div className="flex flex-col gap-2">
-                    <label htmlFor="svc-buf" className="title-5 text-white">
-                      Buffer
+                    <label htmlFor="svc-desc" className="title-4 text-white">
+                      Description
                     </label>
                     <Input
-                      id="svc-buf"
-                      type="number"
-                      min={0}
-                      value={svcBuffer}
-                      onChange={(e) => setSvcBuffer(e.target.value)}
+                      id="svc-desc"
+                      placeholder="Standard checkup and polish"
+                      value={svcDesc}
+                      onChange={(e) => setSvcDesc(e.target.value)}
                     />
                   </div>
-                  <div className="flex flex-col gap-2">
-                    <label htmlFor="svc-price" className="title-5 text-white">
-                      Price (₹)
-                    </label>
-                    <Input
-                      id="svc-price"
-                      type="number"
-                      min={0}
-                      value={svcPrice}
-                      onChange={(e) => setSvcPrice(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label htmlFor="svc-dep" className="title-5 text-white">
-                      Deposit (₹)
-                    </label>
-                    <Input
-                      id="svc-dep"
-                      type="number"
-                      min={0}
-                      value={svcDeposit}
-                      onChange={(e) => setSvcDeposit(e.target.value)}
-                    />
-                  </div>
-                </div>
 
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="svc-desc" className="title-4 text-white">
-                    Description
-                  </label>
-                  <Input
-                    id="svc-desc"
-                    placeholder="Standard checkup and polish"
-                    value={svcDesc}
-                    onChange={(e) => setSvcDesc(e.target.value)}
-                  />
-                </div>
+                  <Button type="submit" size="md" disabled={creatingSvc}>
+                    <Plus size={16} weight="bold" />
+                    <span>{creatingSvc ? "Adding..." : "Add service"}</span>
+                  </Button>
+                </form>
+              </Card>
+            )}
 
-                <Button type="submit" size="md" disabled={creatingSvc}>
-                  <Plus size={16} weight="bold" />
-                  <span>{creatingSvc ? "Adding..." : "Add service"}</span>
-                </Button>
-              </form>
-            </Card>
-
-            <Card className="p-6 lg:col-span-7">
+            <Card className={cn("p-6", isOwner ? "lg:col-span-7" : "lg:col-span-12")}>
               <div className="flex flex-col gap-4">
-                <h2 className="heading-5 text-white">Service catalog</h2>
+                <h2 className="heading-5 text-white">
+                  {isOwner ? "Service catalog" : "Your assigned services"}
+                </h2>
                 {services.length === 0 ? (
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
-                    <p className="title-3 text-white">No services added yet</p>
+                    <p className="title-3 text-white">No services available</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
-                      Add your first service on the left so customers can book.
+                      {isOwner
+                        ? "Add your first service on the left so customers can book."
+                        : "Ask your business owner to assign services to your profile."}
                     </p>
                   </div>
                 ) : (
@@ -1031,7 +1164,9 @@ export default function DashboardPage() {
                       >
                         <div className="flex flex-col gap-1">
                           <div className="flex items-center gap-2">
-                            <span className="title-3 text-white">{svc.name}</span>
+                            <span className="title-3 text-white">
+                              {svc.name}
+                            </span>
                             <Badge className="font-mono">
                               {svc.isActive ? "Active" : "Paused"}
                             </Badge>
@@ -1042,141 +1177,35 @@ export default function DashboardPage() {
                             </span>
                           )}
                           <span className="caption-4 font-mono text-[#9B9B9B]">
-                            {svc.durationMinutes} min · {svc.bufferMinutes} min buffer · ₹{svc.price}
+                            {svc.durationMinutes} min · {svc.bufferMinutes} min
+                            buffer · ₹{svc.price}
                             {(svc.depositAmount ?? 0) > 0
                               ? ` · ₹${svc.depositAmount} deposit`
                               : ""}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            size="xsm"
-                            variant="secondary"
-                            onClick={() => void handleToggleService(svc)}
-                          >
-                            {svc.isActive ? "Pause" : "Activate"}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xsm"
-                            variant="ghost"
-                            onClick={() => void handleDeleteService(svc._id, svc.name)}
-                          >
-                            Delete
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </Card>
-          </div>
-        )}
-
-        {/* Staff Tab */}
-        {activeTab === "staff" && (
-          <div className="grid gap-6 lg:grid-cols-12">
-            <Card className="p-6 lg:col-span-5">
-              <form onSubmit={handleCreateStaff} className="flex flex-col gap-4">
-                <h2 className="heading-5 text-white">Add team member</h2>
-
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="staff-name" className="title-4 text-white">
-                    Full name
-                  </label>
-                  <Input
-                    id="staff-name"
-                    placeholder="Dr. Elena Morales"
-                    value={staffName}
-                    onChange={(e) => setStaffName(e.target.value)}
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="staff-role" className="title-4 text-white">
-                    Role title
-                  </label>
-                  <Input
-                    id="staff-role"
-                    placeholder="Senior Dentist"
-                    value={staffRole}
-                    onChange={(e) => setStaffRole(e.target.value)}
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="staff-email" className="title-4 text-white">
-                    Email (optional)
-                  </label>
-                  <Input
-                    id="staff-email"
-                    type="email"
-                    placeholder="elena@harbordental.com"
-                    value={staffEmail}
-                    onChange={(e) => setStaffEmail(e.target.value)}
-                  />
-                </div>
-
-                <Button type="submit" size="md" disabled={creatingStaff}>
-                  <Plus size={16} weight="bold" />
-                  <span>{creatingStaff ? "Adding..." : "Add team member"}</span>
-                </Button>
-              </form>
-            </Card>
-
-            <Card className="p-6 lg:col-span-7">
-              <div className="flex flex-col gap-4">
-                <h2 className="heading-5 text-white">Team specialists</h2>
-                {staffList.length === 0 ? (
-                  <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
-                    <p className="title-3 text-white">No staff added yet</p>
-                    <p className="body-6 mt-1 text-[#9B9B9B]">
-                      Add specialists so multiple bookings can run at the same time.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {staffList.map((member) => (
-                      <div
-                        key={member._id}
-                        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#313131] bg-[#1F1F1F] p-4"
-                      >
-                        <div className="flex flex-col gap-1">
+                        {isOwner && (
                           <div className="flex items-center gap-2">
-                            <span className="title-3 text-white">
-                              {member.name}
-                            </span>
-                            <Badge className="font-mono">
-                              {member.isActive ? "Active" : "Paused"}
-                            </Badge>
+                            <Button
+                              type="button"
+                              size="xsm"
+                              variant="secondary"
+                              onClick={() => void handleToggleService(svc)}
+                            >
+                              {svc.isActive ? "Pause" : "Activate"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xsm"
+                              variant="ghost"
+                              onClick={() =>
+                                void handleDeleteService(svc._id, svc.name)
+                              }
+                            >
+                              Delete
+                            </Button>
                           </div>
-                          <span className="caption-2 text-[#9B9B9B]">
-                            {member.roleTitle ?? "Specialist"}
-                            {member.email ? ` · ${member.email}` : ""}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            size="xsm"
-                            variant="secondary"
-                            onClick={() => void handleToggleStaff(member)}
-                          >
-                            {member.isActive ? "Pause" : "Activate"}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xsm"
-                            variant="ghost"
-                            onClick={() =>
-                              void handleDeleteStaff(member._id, member.name)
-                            }
-                          >
-                            Delete
-                          </Button>
-                        </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1186,8 +1215,8 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Automations Tab */}
-        {activeTab === "automations" && (
+        {/* Automations Tab (Owner only) */}
+        {activeTab === "automations" && isOwner && (
           <div className="grid gap-6 lg:grid-cols-12">
             <Card className="p-6 lg:col-span-5">
               <div className="flex flex-col gap-5">
@@ -1261,7 +1290,7 @@ export default function DashboardPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => void loadWorkspaceData(business)}
+                    onClick={() => void loadWorkspaceData(business, sessionUser)}
                   >
                     <ArrowClockwise size={14} weight="bold" />
                     <span>Refresh</span>
@@ -1272,7 +1301,7 @@ export default function DashboardPage() {
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
                     <p className="title-3 text-white">No automation logs yet</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
-                      Save an n8n webhook URL and click Send test event to verify.
+                      Click Send test event to verify your n8n connection.
                     </p>
                   </div>
                 ) : (

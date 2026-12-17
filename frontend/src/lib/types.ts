@@ -11,6 +11,18 @@ export interface N8nWebhooks {
   appointmentStatusChangedUrl?: string;
 }
 
+export interface StatusEmailTemplate {
+  subject: string;
+  body: string;
+}
+
+export interface EmailTemplatesConfig {
+  confirmed?: StatusEmailTemplate;
+  completed?: StatusEmailTemplate;
+  cancelled?: StatusEmailTemplate;
+  no_show?: StatusEmailTemplate;
+}
+
 export interface Business {
   _id: string;
   name: string;
@@ -20,6 +32,9 @@ export interface Business {
   email?: string;
   workingHours: WorkingHour[];
   n8nWebhooks?: N8nWebhooks;
+  cancellationWindowHours?: number;
+  theme?: "dark" | "light" | "system";
+  emailTemplates?: EmailTemplatesConfig;
   isActive: boolean;
 }
 
@@ -57,6 +72,7 @@ export interface StaffItem {
   email?: string;
   serviceIds: string[];
   isActive: boolean;
+  inviteStatus?: "none" | "pending" | "accepted";
 }
 
 export interface PopulatedStaffRef {

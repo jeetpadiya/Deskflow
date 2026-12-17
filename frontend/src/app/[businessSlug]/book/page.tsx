@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import Script from "next/script";
 import { toast } from "sonner";
 import {
   CalendarBlank,
@@ -53,6 +52,34 @@ declare global {
       open: () => void;
     };
   }
+}
+
+function ensureRazorpayLoaded(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    const existing = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
+    );
+    if (existing) {
+      existing.remove();
+    }
+
+    const timer = window.setTimeout(() => resolve(false), 10000);
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => {
+      window.clearTimeout(timer);
+      resolve(Boolean(window.Razorpay));
+    };
+    script.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    document.body.appendChild(script);
+  });
 }
 
 function PublicBookingContent() {
@@ -122,6 +149,22 @@ function PublicBookingContent() {
     };
   }, [businessSlug]);
 
+  const eligibleStaff = React.useMemo(
+    () =>
+      staffList.filter(
+        (member) =>
+          (member.serviceIds?.length ?? 0) === 0 ||
+          member.serviceIds.includes(selectedServiceId),
+      ),
+    [staffList, selectedServiceId],
+  );
+
+  const effectiveStaffId = eligibleStaff.some(
+    (member) => member._id === selectedStaffId,
+  )
+    ? selectedStaffId
+    : "";
+
   React.useEffect(() => {
     if (!business || !selectedServiceId || !dateStr) return;
     let active = true;
@@ -129,7 +172,7 @@ function PublicBookingContent() {
     async function loadAvailability() {
       setLoadingSlots(true);
       try {
-        const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : "";
+        const staffQuery = effectiveStaffId ? `&staffId=${effectiveStaffId}` : "";
         const openSlots = await apiFetch<SlotItem[]>(
           `/api/appointments/availability?businessId=${business!._id}&serviceId=${selectedServiceId}&date=${dateStr}${staffQuery}`,
         );
@@ -147,7 +190,7 @@ function PublicBookingContent() {
     return () => {
       active = false;
     };
-  }, [business, selectedServiceId, selectedStaffId, dateStr, refreshTick]);
+  }, [business, selectedServiceId, effectiveStaffId, dateStr, refreshTick]);
 
   async function handleBook(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -177,7 +220,7 @@ function PublicBookingContent() {
           body: JSON.stringify({
             businessId: business._id,
             serviceId: selectedServiceId,
-            staffId: selectedStaffId || undefined,
+            staffId: effectiveStaffId || undefined,
             customerName: customerName.trim(),
             customerEmail: customerEmail.trim(),
             customerPhone: customerPhone.trim(),
@@ -188,9 +231,10 @@ function PublicBookingContent() {
       );
 
       if (created.paymentRequired && created.razorpay && created.appointment) {
-        if (!window.Razorpay) {
+        const loaded = await ensureRazorpayLoaded();
+        if (!loaded || !window.Razorpay) {
           setError(
-            "Payment checkout is still loading. Please try again in a moment.",
+            "Unable to load Razorpay Checkout. Check your network or disable ad blockers for checkout.razorpay.com.",
           );
           return;
         }
@@ -280,10 +324,6 @@ function PublicBookingContent() {
       id="main-content"
       className="mx-auto flex min-h-screen w-full max-w-[960px] flex-col gap-8 px-4 py-12 text-white"
     >
-      <Script
-        src="https://checkout.razorpay.com/v1/checkout.js"
-        strategy="afterInteractive"
-      />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
@@ -397,7 +437,7 @@ function PublicBookingContent() {
               noValidate
               className="flex flex-col gap-4 lg:col-span-7"
             >
-              {staffList.length > 0 && (
+              {eligibleStaff.length > 0 && (
                 <div className="flex flex-col gap-2">
                   <span className="caption-3 text-[#9B9B9B]">
                     Choose specialist
@@ -408,21 +448,21 @@ function PublicBookingContent() {
                       onClick={() => setSelectedStaffId("")}
                       className={cn(
                         "caption-4 rounded-lg border px-3 py-2 transition-colors duration-300 cursor-pointer",
-                        selectedStaffId === ""
+                        effectiveStaffId === ""
                           ? "border-white bg-white text-black"
                           : "border-[#313131] bg-[#1F1F1F] text-white hover:bg-[#272727]",
                       )}
                     >
                       Any available
                     </button>
-                    {staffList.map((member) => (
+                    {eligibleStaff.map((member) => (
                       <button
                         key={member._id}
                         type="button"
                         onClick={() => setSelectedStaffId(member._id)}
                         className={cn(
                           "caption-4 rounded-lg border px-3 py-2 transition-colors duration-300 cursor-pointer",
-                          selectedStaffId === member._id
+                          effectiveStaffId === member._id
                             ? "border-white bg-white text-black"
                             : "border-[#313131] bg-[#1F1F1F] text-white hover:bg-[#272727]",
                         )}
