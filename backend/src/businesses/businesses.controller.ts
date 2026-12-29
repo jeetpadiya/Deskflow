@@ -8,7 +8,6 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { AuthService } from '../auth/auth.service.js';
 import {
   type AuthenticatedRequest,
   JwtCookieGuard,
@@ -20,10 +19,7 @@ import { UpdateBusinessDto } from './dto/update-business.dto.js';
 
 @Controller('businesses')
 export class BusinessesController {
-  constructor(
-    private readonly businessesService: BusinessesService,
-    private readonly authService: AuthService,
-  ) {}
+  constructor(private readonly businessesService: BusinessesService) {}
 
   @Post()
   @UseGuards(JwtCookieGuard, OwnerGuard)
@@ -35,11 +31,7 @@ export class BusinessesController {
   @UseGuards(JwtCookieGuard)
   async findMine(@Req() req: AuthenticatedRequest) {
     if (req.user?.role === 'staff') {
-      const { user } = await this.authService.getProfile(req.user.sub);
-      if (user.businessId) {
-        return [await this.businessesService.findById(user.businessId)];
-      }
-      return [];
+      return [await this.businessesService.findPublicById(req.user.businessId)];
     }
     return this.businessesService.findByOwner(req.user!.sub);
   }
@@ -51,7 +43,7 @@ export class BusinessesController {
 
   @Get(':id')
   findById(@Param('id') id: string) {
-    return this.businessesService.findById(id);
+    return this.businessesService.findPublicById(id);
   }
 
   @Patch(':id')

@@ -1,5 +1,6 @@
 "use client";
 
+import { businessDate, visitTime } from "@/lib/business-time";
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -12,10 +13,12 @@ import {
   XCircle,
 } from "@phosphor-icons/react";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api";
+import type { AppointmentItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface ManagedAppointment {
@@ -33,7 +36,7 @@ interface ManagedAppointment {
     durationMinutes: number;
     bufferMinutes: number;
     price: number;
-  };
+  } | null;
   staffId?: {
     _id: string;
     name: string;
@@ -44,23 +47,22 @@ interface ManagedAppointment {
   startTime: string;
   endTime: string;
   status: string;
-  paymentStatus?: "none" | "pending" | "paid" | "refunded";
+  paymentStatus?: AppointmentItem["paymentStatus"];
   depositAmount?: number;
 }
 
-interface SlotItem {
-  startTime: string;
-  endTime: string;
-}
+import { useAvailability } from "@/components/booking/use-availability";
 
 function ManageBookingContent() {
   const params = useParams<{ token: string }>();
   const token = params.token;
 
-  const todayStr = React.useMemo(
-    () => new Date().toISOString().slice(0, 10),
-    [],
-  );
+  const [now, setNow] = React.useState(0);
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [todayStr, setTodayStr] = React.useState("");
 
   const [appointment, setAppointment] =
     React.useState<ManagedAppointment | null>(null);
@@ -69,9 +71,9 @@ function ManageBookingContent() {
 
   const [rescheduleOpen, setRescheduleOpen] = React.useState(false);
   const [dateStr, setDateStr] = React.useState(todayStr);
-  const [slots, setSlots] = React.useState<SlotItem[]>([]);
-  const [loadingSlots, setLoadingSlots] = React.useState(false);
-  const [selectedSlot, setSelectedSlot] = React.useState("");
+  const {slots,loadingSlots,slotError,selectedSlot,setSelectedSlot,refresh}=useAvailability(
+    rescheduleOpen ? appointment?.businessId._id : undefined,appointment?.serviceId?._id,dateStr >= todayStr ? dateStr : "",appointment?.staffId?._id,
+  );
   const [saving, setSaving] = React.useState(false);
 
   React.useEffect(() => {
@@ -84,6 +86,10 @@ function ManageBookingContent() {
         );
         if (active) {
           setAppointment(data);
+          setNow(Date.now());
+          const today = businessDate(data.businessId.timezone);
+          setTodayStr(today);
+          setDateStr(today);
         }
       } catch (err) {
         if (active) {
@@ -104,37 +110,8 @@ function ManageBookingContent() {
     };
   }, [token]);
 
-  React.useEffect(() => {
-    if (!rescheduleOpen || !appointment || !dateStr) return;
-    let active = true;
-
-    async function loadSlots() {
-      setLoadingSlots(true);
-      try {
-        const staffQuery = appointment!.staffId?._id
-          ? `&staffId=${appointment!.staffId._id}`
-          : "";
-        const openSlots = await apiFetch<SlotItem[]>(
-          `/api/appointments/availability?businessId=${appointment!.businessId._id}&serviceId=${appointment!.serviceId._id}&date=${dateStr}${staffQuery}`,
-        );
-        if (!active) return;
-        setSlots(openSlots);
-        setSelectedSlot(openSlots[0]?.startTime ?? "");
-      } catch {
-        if (active) setSlots([]);
-      } finally {
-        if (active) setLoadingSlots(false);
-      }
-    }
-
-    void loadSlots();
-    return () => {
-      active = false;
-    };
-  }, [rescheduleOpen, appointment, dateStr]);
-
   async function handleReschedule() {
-    if (!selectedSlot) return;
+    if (loadingSlots || !dateStr || !selectedSlot) return;
     setSaving(true);
     setError(null);
     try {
@@ -152,6 +129,7 @@ function ManageBookingContent() {
       setError(
         err instanceof Error ? err.message : "Could not reschedule booking.",
       );
+      refresh();
     } finally {
       setSaving(false);
     }
@@ -208,8 +186,11 @@ function ManageBookingContent() {
     );
   }
 
-  const isClosed =
-    appointment.status === "cancelled" || appointment.status === "completed";
+  const remaining = new Date(appointment.startTime).getTime() - now;
+  const canMove = appointment.status === "confirmed" && !!appointment.serviceId &&
+    remaining >= (appointment.businessId.cancellationWindowHours ?? 12) * 3_600_000;
+  const isClosed = remaining <= 0 ||
+    appointment.status === "cancelled" || appointment.status === "completed" || appointment.status === "no_show";
 
   return (
     <main
@@ -236,10 +217,10 @@ function ManageBookingContent() {
           <div className="grid gap-3 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4">
             <div className="flex items-center justify-between gap-2">
               <span className="title-3 text-white">
-                {appointment.serviceId.name}
+                {appointment.serviceId?.name ?? "Appointment"}
               </span>
               <span className="title-4 font-mono text-white">
-                ₹{appointment.serviceId.price}
+                {appointment.serviceId && `₹${appointment.serviceId.price}`}
               </span>
             </div>
 
@@ -256,8 +237,8 @@ function ManageBookingContent() {
             <div className="flex items-center gap-2 text-[#9B9B9B]">
               <Clock size={14} weight="bold" />
               <span className="caption-2 font-mono">
-                {new Date(appointment.startTime).toLocaleString()} (
-                {appointment.serviceId.durationMinutes} min)
+                {visitTime(appointment.startTime, appointment.businessId.timezone)}
+                {appointment.serviceId && ` (${appointment.serviceId.durationMinutes} min)`}
               </span>
             </div>
 
@@ -288,7 +269,7 @@ function ManageBookingContent() {
           {isClosed ? (
             <div className="flex flex-col items-start gap-3">
               <p className="body-6 text-[#9B9B9B]">
-                This appointment is {appointment.status}. You can book a new
+                Online changes are closed for this appointment. You can book a new
                 visit anytime.
               </p>
               <Button asChild size="sm">
@@ -299,7 +280,7 @@ function ManageBookingContent() {
             </div>
           ) : (
             <>
-              {rescheduleOpen && (
+              {rescheduleOpen && canMove && (
                 <div className="flex flex-col gap-4 rounded-xl border border-[#313131] bg-[#1F1F1F] p-4">
                   <div className="flex flex-col gap-2">
                     <label
@@ -323,7 +304,7 @@ function ManageBookingContent() {
                       <span className="caption-3">Available slots</span>
                     </div>
 
-                    {loadingSlots ? (
+                    {!dateStr || dateStr < todayStr ? <p role="status" className="body-6">Choose today or a later date.</p> : slotError ? <div role="alert">{slotError} <Button size="sm" type="button" onClick={refresh}>Try again</Button></div> : loadingSlots ? (
                       <div className="grid grid-cols-3 gap-2">
                         <div className="h-10 animate-pulse rounded-lg bg-[#272727]" />
                         <div className="h-10 animate-pulse rounded-lg bg-[#272727]" />
@@ -342,13 +323,14 @@ function ManageBookingContent() {
                           ).toLocaleTimeString([], {
                             hour: "2-digit",
                             minute: "2-digit",
-                            timeZone: "UTC",
+                            timeZone: appointment.businessId.timezone,
+                            timeZoneName: "short",
                           });
                           return (
                             <button
                               key={slot.startTime}
                               type="button"
-                              onClick={() => setSelectedSlot(slot.startTime)}
+                              aria-pressed={active} onClick={() => setSelectedSlot(slot.startTime)}
                               className={cn(
                                 "caption-1 font-mono rounded-lg border px-3 py-2 transition-colors duration-300 cursor-pointer",
                                 active
@@ -368,7 +350,7 @@ function ManageBookingContent() {
                     <Button
                       type="button"
                       size="sm"
-                      disabled={!selectedSlot || saving}
+                      disabled={loadingSlots || !dateStr || !selectedSlot || saving}
                       onClick={() => void handleReschedule()}
                     >
                       {saving ? "Saving..." : "Confirm new time"}
@@ -386,7 +368,7 @@ function ManageBookingContent() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                {!rescheduleOpen && (
+                {!rescheduleOpen && canMove && (
                   <Button
                     type="button"
                     size="sm"
@@ -396,16 +378,16 @@ function ManageBookingContent() {
                   </Button>
                 )}
 
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={saving}
-                  onClick={() => void handleCancel()}
-                >
-                  <XCircle size={16} weight="bold" />
-                  <span>Cancel appointment</span>
-                </Button>
+                <ConfirmAction title="Cancel this appointment?" description={
+                    appointment.paymentStatus === "paid" ? remaining >= (appointment.businessId.cancellationWindowHours ?? 12)*3600000 ?
+                    "Your deposit is eligible for a refund if you cancel before the cutoff." : "The refund window has closed. You will lose your deposit if you cancel." :
+                    "Your time slot will be released. You will need to book again to get another slot."
+                  } confirm="Yes, cancel" onConfirm={handleCancel}>
+                  <Button type="button" variant="secondary" size="sm" disabled={saving}>
+                    <XCircle size={16} weight="bold" />
+                    <span>Cancel appointment</span>
+                  </Button>
+                </ConfirmAction>
               </div>
             </>
           )}

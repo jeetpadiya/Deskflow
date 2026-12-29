@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { ArrowLeft, CalendarCheck } from "@phosphor-icons/react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
@@ -25,9 +26,9 @@ export function LoginForm({ siteKey }: LoginFormProps) {
 
   React.useEffect(() => {
     let active = true;
-    fetch("/api/auth/profile", { credentials: "include" })
-      .then((res) => {
-        if (active && res.ok) {
+    apiFetch("/api/auth/profile")
+      .then(() => {
+        if (active) {
           router.replace("/dashboard");
         }
       })
@@ -67,10 +68,8 @@ export function LoginForm({ siteKey }: LoginFormProps) {
     setSubmitting(true);
 
     try {
-      const response = await fetch("/api/auth/login", {
+      await apiFetch("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({
           email: trimmedEmail,
           password,
@@ -78,24 +77,12 @@ export function LoginForm({ siteKey }: LoginFormProps) {
         }),
       });
 
-      const data = (await response.json().catch(() => ({}))) as {
-        message?: string | string[];
-      };
-
-      if (!response.ok) {
-        const msg = Array.isArray(data.message)
-          ? data.message[0]
-          : data.message ?? "Sign in failed. Check your email and password.";
-        setError(msg);
-        setCaptchaToken("");
-        setResetSignal((prev) => prev + 1);
-        return;
-      }
-
       toast.success("Signed in to Deskflow.");
       router.replace("/dashboard");
-    } catch {
-      setError("Unable to reach the server. Confirm the backend is running.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete authentication.");
+      setCaptchaToken("");
+      setResetSignal((prev) => prev + 1);
     } finally {
       setSubmitting(false);
     }
@@ -137,7 +124,7 @@ export function LoginForm({ siteKey }: LoginFormProps) {
                 </label>
                 <Input
                   id="login-email"
-                  type="email"
+                  type="email" autoComplete="email" required
                   placeholder="elena@harbordental.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -150,7 +137,7 @@ export function LoginForm({ siteKey }: LoginFormProps) {
                 </label>
                 <Input
                   id="login-password"
-                  type="password"
+                  type="password" maxLength={128} required autoComplete="current-password"
                   placeholder="Your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

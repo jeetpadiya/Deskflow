@@ -1,0 +1,26 @@
+PROJECT NAME
+
+Deskflow – Appointment Booking & Lead CRM
+
+PROJECT DESCRIPTION
+
+A salon customer asks on Instagram, “Is there a morning slot for a hair spa?” The team needs to see the request, check availability and keep track of the booking. I built Deskflow to connect those steps for local service businesses.
+
+I developed the customer booking page and business dashboard in Next.js, backed by a NestJS API and MongoDB. Each business has its own workspace, team and service catalog. Customers can choose a specialist and book without an account. The scheduling engine checks working hours, service duration, cleanup time and existing appointments before offering a slot.
+
+Staff can see where an inquiry came from, update its status and track appointments. I also connected Deskflow to n8n with signed webhooks and built a log that shows which events were sent, failed or received a callback.
+
+The walkthrough follows one inquiry through a confirmed appointment using fictional salon data.
+
+---
+
+SETUP NOTES FOR YOU
+
+Use the project name and description above. Keep these notes out of the public description.
+
+Suggested industry    Beauty & Cosmetics, if available, for the salon example
+Project focus         Full-stack web development, SaaS, CRM and workflow automation
+Start date            December 2026 is the first month in this repository. Confirm the actual start month.
+Duration and cost     Use the actual project duration and USD cost.
+
+Upload the five numbered media files in order. Choose 01-deskflow-cover.png as the cover. The silent walkthrough starts with the same design. The images and video use sample data, including all names, counts and event responses.

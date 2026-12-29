@@ -1,10 +1,13 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEmail,
   IsMongoId,
-  IsOptional,
   IsString,
+  Matches,
+  MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateStaffDto {
@@ -12,22 +15,27 @@ export class CreateStaffDto {
   businessId: string;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   name: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   roleTitle?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsEmail()
   email?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
   @IsMongoId({ each: true })
+  @ArrayMaxSize(200)
   serviceIds?: string[];
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   isActive?: boolean;
 }

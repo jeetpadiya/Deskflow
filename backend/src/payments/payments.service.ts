@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Injectable,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -10,106 +11,130 @@ export interface RazorpayOrder {
   id: string;
   amount: number;
   currency: string;
-  receipt: string;
+}
+export interface Payment {
+  id: string;
+  order_id: string;
+  amount: number;
+  currency: string;
   status: string;
+  amount_refunded?: number;
+}
+interface Refund {
+  id: string;
+  payment_id: string;
+  status: string;
+  amount: number;
 }
 
 @Injectable()
 export class PaymentsService {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(private readonly config: ConfigService) {}
 
-  getKeyId(): string {
-    const keyId = this.configService.get<string>('RAZORPAY_KEY_ID');
-    if (!keyId) {
-      throw new ServiceUnavailableException('Razorpay key ID is not configured');
-    }
-    return keyId;
+  private key(name: string) {
+    const key = this.config.get<string>(name);
+    if (!key)
+      throw new ServiceUnavailableException(
+        'Payment service is not configured',
+      );
+    return key;
   }
 
-  private getAuthHeader(): string {
-    const keyId = this.getKeyId();
-    const keySecret = this.configService.get<string>('RAZORPAY_KEY_SECRET');
-    if (!keySecret) {
-      throw new ServiceUnavailableException(
-        'Razorpay key secret is not configured',
-      );
-    }
-    return `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
+  getKeyId() {
+    return this.key('RAZORPAY_KEY_ID');
   }
 
-  async createOrder(
-    amountInRupees: number,
-    receipt: string,
-  ): Promise<RazorpayOrder> {
-    const amountPaise = Math.round(amountInRupees * 100);
-    if (amountPaise < 100) {
-      throw new BadRequestException('Minimum deposit amount is ₹1');
-    }
+  private valid(body: Buffer | string, signature: string, secret: string) {
+    if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
+    return timingSafeEqual(
+      createHmac('sha256', secret).update(body).digest(),
+      Buffer.from(signature, 'hex'),
+    );
+  }
 
-    const res = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        Authorization: this.getAuthHeader(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: receipt.slice(0, 40),
-      }),
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => res.statusText);
-      throw new ServiceUnavailableException(
-        `Razorpay order creation failed: ${text}`,
-      );
-    }
-
-    return (await res.json()) as RazorpayOrder;
+  verifyWebhook(raw: Buffer | undefined, signature: string | undefined) {
+    if (
+      !raw ||
+      !signature ||
+      !this.valid(raw, signature, this.key('RAZORPAY_WEBHOOK_SECRET'))
+    )
+      throw new UnauthorizedException('Invalid webhook signature');
   }
 
   verifyPaymentSignature(params: {
     orderId: string;
     paymentId: string;
     signature: string;
-  }): boolean {
-    const keySecret = this.configService.get<string>('RAZORPAY_KEY_SECRET');
-    if (!keySecret) {
-      throw new ServiceUnavailableException(
-        'Razorpay key secret is not configured',
-      );
-    }
-
-    const expected = createHmac('sha256', keySecret)
-      .update(`${params.orderId}|${params.paymentId}`)
-      .digest('hex');
-
-    const expectedBuf = Buffer.from(expected, 'utf8');
-    const providedBuf = Buffer.from(params.signature, 'utf8');
-    if (expectedBuf.length !== providedBuf.length) {
-      return false;
-    }
-
-    return timingSafeEqual(expectedBuf, providedBuf);
+  }) {
+    return this.valid(
+      params.orderId + '|' + params.paymentId,
+      params.signature,
+      this.key('RAZORPAY_KEY_SECRET'),
+    );
   }
 
-  async refundPayment(paymentId: string): Promise<void> {
-    const res = await fetch(
-      `https://api.razorpay.com/v1/payments/${paymentId}/refund`,
-      {
-        method: 'POST',
+  private async request<T>(
+    path: string,
+    body?: object,
+    idempotencyKey?: string,
+  ): Promise<T> {
+    const credentials = this.getKeyId() + ':' + this.key('RAZORPAY_KEY_SECRET');
+    try {
+      const response = await fetch('https://api.razorpay.com/v1/' + path, {
+        method: body ? 'POST' : 'GET',
+        signal: AbortSignal.timeout(10000),
+        redirect: 'error',
         headers: {
-          Authorization: this.getAuthHeader(),
+          Authorization: 'Basic ' + Buffer.from(credentials).toString('base64'),
           'Content-Type': 'application/json',
+          ...(idempotencyKey ? { 'X-Refund-Idempotency': idempotencyKey } : {}),
         },
-        body: JSON.stringify({}),
-      },
-    );
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => res.statusText);
-      throw new ServiceUnavailableException(`Razorpay refund failed: ${text}`);
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!response.ok) throw new Error();
+      return (await response.json()) as T;
+    } catch {
+      throw new ServiceUnavailableException('Payment provider unavailable');
     }
+  }
+
+  async createOrder(rupees: number, receipt: string) {
+    const amount = Math.round(rupees * 100);
+    if (!Number.isSafeInteger(amount) || amount < 100)
+      throw new BadRequestException('Minimum deposit is ₹1');
+    const order = await this.request<RazorpayOrder>('orders', {
+      amount,
+      currency: 'INR',
+      receipt,
+    });
+    if (
+      !/^order_[a-z0-9]+$/i.test(order.id) ||
+      order.amount !== amount ||
+      order.currency !== 'INR'
+    )
+      throw new ServiceUnavailableException('Invalid payment order');
+    return order;
+  }
+
+  payment(id: string) {
+    return this.request<Payment>('payments/' + encodeURIComponent(id));
+  }
+  async paymentsForOrder(id: string) {
+    return (
+      await this.request<{ items: Payment[] }>(
+        'orders/' + encodeURIComponent(id) + '/payments',
+      )
+    ).items;
+  }
+
+  refundPayment(paymentId: string, receipt: string, amount: number) {
+    return this.request<Refund>(
+      'payments/' + encodeURIComponent(paymentId) + '/refund',
+      { amount, receipt },
+      receipt,
+    );
+  }
+  refund(id: string) {
+    return this.request<Refund>('refunds/' + encodeURIComponent(id));
   }
 }

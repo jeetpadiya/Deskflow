@@ -3,9 +3,12 @@ import {
   IsInt,
   IsMongoId,
   IsNumber,
-  IsOptional,
   IsString,
+  Matches,
+  Max,
+  MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateServiceDto {
@@ -13,32 +16,38 @@ export class CreateServiceDto {
   businessId: string;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   name: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @MaxLength(2000)
   description?: string;
 
   @IsInt()
   @Min(5)
+  @Max(1440)
   durationMinutes: number;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsInt()
   @Min(0)
+  @Max(1440)
   bufferMinutes?: number;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(10000000)
   price: number;
 
-  @IsOptional()
-  @IsNumber()
+  @ValidateIf((_, value) => value !== undefined)
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(10000000)
   depositAmount?: number;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   isActive?: boolean;
 }
-

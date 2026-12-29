@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { ArrowLeft, CalendarCheck } from "@phosphor-icons/react";
 import { TurnstileWidget } from "@/components/auth/turnstile-widget";
@@ -27,9 +28,9 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
 
   React.useEffect(() => {
     let active = true;
-    fetch("/api/auth/profile", { credentials: "include" })
-      .then((res) => {
-        if (active && res.ok) {
+    apiFetch("/api/auth/profile")
+      .then(() => {
+        if (active) {
           router.replace("/dashboard");
         }
       })
@@ -79,10 +80,8 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
     setSubmitting(true);
 
     try {
-      const response = await fetch("/api/auth/register", {
+      await apiFetch("/api/auth/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({
           name: trimmedName,
           businessName: trimmedBusiness,
@@ -92,24 +91,12 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
         }),
       });
 
-      const data = (await response.json().catch(() => ({}))) as {
-        message?: string | string[];
-      };
-
-      if (!response.ok) {
-        const msg = Array.isArray(data.message)
-          ? data.message[0]
-          : data.message ?? "Registration failed. Check your details and try again.";
-        setError(msg);
-        setCaptchaToken("");
-        setResetSignal((prev) => prev + 1);
-        return;
-      }
-
       toast.success("Account created. Welcome to Deskflow.");
       router.replace("/dashboard");
-    } catch {
-      setError("Unable to reach the server. Confirm the backend is running.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete authentication.");
+      setCaptchaToken("");
+      setResetSignal((prev) => prev + 1);
     } finally {
       setSubmitting(false);
     }
@@ -150,7 +137,7 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
                   Full name
                 </label>
                 <Input
-                  id="register-name"
+                  id="register-name" required autoComplete="name" maxLength={200}
                   type="text"
                   placeholder="Elena Morales"
                   value={name}
@@ -163,7 +150,7 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
                   Business name
                 </label>
                 <Input
-                  id="register-business"
+                  id="register-business" required autoComplete="organization" maxLength={200}
                   type="text"
                   placeholder="Harbor Dental Studio"
                   value={businessName}
@@ -177,7 +164,7 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
                 </label>
                 <Input
                   id="register-email"
-                  type="email"
+                  type="email" autoComplete="email" required
                   placeholder="elena@harbordental.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -190,7 +177,7 @@ export function RegisterForm({ siteKey }: RegisterFormProps) {
                 </label>
                 <Input
                   id="register-password"
-                  type="password"
+                  type="password" maxLength={128} required autoComplete="new-password"
                   placeholder="Minimum 8 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

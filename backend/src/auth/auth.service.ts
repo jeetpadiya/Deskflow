@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
@@ -21,6 +21,7 @@ import {
   REFRESH_TOKEN_COOKIE,
 } from './jwt-cookie.guard.js';
 import { User, UserDocument } from './schemas/user.schema.js';
+import { TenantAccess } from './tenant-access.js';
 import { TurnstileService } from './turnstile.service.js';
 
 export interface PublicUser {
@@ -43,6 +44,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly turnstileService: TurnstileService,
+    private readonly access: TenantAccess,
   ) {}
 
   async register(
@@ -68,8 +70,7 @@ export class AuthService {
       role: 'owner',
     });
 
-    await this.issueTokenCookies(user, res);
-    return { user: this.toPublicUser(user) };
+    return this.startSession(user, res);
   }
 
   async login(
@@ -94,8 +95,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    await this.issueTokenCookies(user, res);
-    return { user: this.toPublicUser(user) };
+    return this.startSession(user, res);
   }
 
   async refresh(
@@ -134,8 +134,7 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token does not match');
     }
 
-    await this.issueTokenCookies(user, res);
-    return { user: this.toPublicUser(user) };
+    return this.startSession(user, res);
   }
 
   async logout(
@@ -230,54 +229,39 @@ export class AuthService {
     };
   }
 
-  async createOrActivateStaffUser(
-    params: {
-      name: string;
-      businessName: string;
-      businessId: string;
-      staffId: string;
-      email: string;
-      password: string;
-    },
-    res: Response,
-  ): Promise<{ user: PublicUser }> {
-    const passwordHash = await bcrypt.hash(params.password, 12);
+  async createStaffUser(params: {
+    name: string;
+    businessName: string;
+    businessId: string;
+    staffId: string;
+    email: string;
+    password: string;
+  }): Promise<UserDocument> {
     const emailLower = params.email.toLowerCase();
 
-    let user = await this.userModel.findOne({ email: emailLower }).exec();
-    if (user) {
-      if (user.role === 'owner') {
-        throw new ConflictException(
-          'This email is already registered as a business owner',
-        );
-      }
-      user.name = params.name;
-      user.businessName = params.businessName;
-      user.passwordHash = passwordHash;
-      user.role = 'staff';
-      user.businessId = params.businessId as unknown as UserDocument['businessId'];
-      user.staffId = params.staffId as unknown as UserDocument['staffId'];
-      await user.save();
-    } else {
-      user = await this.userModel.create({
-        name: params.name,
-        businessName: params.businessName,
-        email: emailLower,
-        passwordHash,
-        role: 'staff',
-        businessId: params.businessId,
-        staffId: params.staffId,
-      });
+    // Invitations grant a new membership, never transfer an existing identity.
+    if (await this.userModel.exists({ email: emailLower }).exec()) {
+      throw new ConflictException('This email already has an account');
     }
-
-    await this.issueTokenCookies(user, res);
-    return { user: this.toPublicUser(user) };
+    const passwordHash = await bcrypt.hash(params.password, 12);
+    return this.userModel.create({
+      name: params.name,
+      businessName: params.businessName,
+      email: emailLower,
+      passwordHash,
+      role: 'staff',
+      businessId: params.businessId,
+      staffId: params.staffId,
+    });
   }
 
-  private async issueTokenCookies(
+  async startSession(
     user: UserDocument,
     res: Response,
-  ): Promise<void> {
+  ): Promise<{ user: PublicUser }> {
+    if (user.role !== 'owner') {
+      await this.access.activeStaff(user._id.toString(), user);
+    }
     const secret = this.getJwtSecret();
     const basePayload = {
       sub: user._id.toString(),
@@ -291,7 +275,7 @@ export class AuthService {
         { secret, algorithm: 'HS256', expiresIn: '15m' },
       ),
       this.jwtService.signAsync(
-        { ...basePayload, tokenType: 'refresh' },
+        { ...basePayload, tokenType: 'refresh', jti: randomUUID() },
         { secret, algorithm: 'HS256', expiresIn: '7d' },
       ),
     ]);
@@ -312,6 +296,7 @@ export class AuthService {
       ...baseCookie,
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
+    return { user: this.toPublicUser(user) };
   }
 
   private baseCookieOptions(): CookieOptions {

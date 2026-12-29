@@ -1,10 +1,26 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { type ClientSession, Model } from 'mongoose';
+import {
+  objectId,
+  ownedBusiness,
+  ownedResource,
+  requireBusiness,
+  type TenantUser,
+  referenceFilter,
+} from '../auth/tenant-access.js';
 import { BusinessesService } from '../businesses/businesses.service.js';
 import { CreateServiceDto } from './dto/create-service.dto.js';
 import { UpdateServiceDto } from './dto/update-service.dto.js';
 import { Service, ServiceDocument } from './schemas/service.schema.js';
+
+const catalogFields =
+  'businessId name description durationMinutes bufferMinutes price depositAmount isActive';
 
 @Injectable()
 export class ServicesService {
@@ -14,10 +30,22 @@ export class ServicesService {
     private readonly businessesService: BusinessesService,
   ) {}
 
-  async create(dto: CreateServiceDto): Promise<ServiceDocument> {
-    await this.businessesService.findById(dto.businessId);
+  private checkDeposit(price: number, deposit: number) {
+    if (deposit > price || (deposit > 0 && deposit < 1))
+      throw new BadRequestException(
+        'Deposit must be zero or between ₹1 and the service price',
+      );
+  }
+
+  async create(
+    user: TenantUser,
+    dto: CreateServiceDto,
+  ): Promise<ServiceDocument> {
+    const businessId = ownedBusiness(user, dto.businessId);
+    await this.businessesService.findById(businessId);
+    this.checkDeposit(dto.price, dto.depositAmount ?? 0);
     return this.serviceModel.create({
-      businessId: dto.businessId,
+      businessId,
       name: dto.name,
       description: dto.description,
       durationMinutes: dto.durationMinutes,
@@ -30,35 +58,97 @@ export class ServicesService {
 
   async findByBusiness(
     businessId: string,
-    includeInactive = false,
+    user?: TenantUser,
   ): Promise<ServiceDocument[]> {
-    const filter: Record<string, unknown> = { businessId };
-    if (!includeInactive) {
+    const filter: Record<string, unknown> = {
+      businessId: referenceFilter(
+        user ? requireBusiness(user, businessId) : businessId,
+      ),
+    };
+    if (user?.role !== 'owner') {
       filter.isActive = true;
     }
-    return this.serviceModel.find(filter).sort({ name: 1 }).exec();
+    return this.serviceModel
+      .find(filter)
+      .select(catalogFields)
+      .sort({ name: 1 })
+      .exec();
   }
 
-  async update(id: string, dto: UpdateServiceDto): Promise<ServiceDocument> {
+  async update(
+    user: TenantUser,
+    id: string,
+    dto: UpdateServiceDto,
+  ): Promise<ServiceDocument> {
+    const scope = ownedResource(user, id);
+    const current = await this.serviceModel.findOne(scope).exec();
+    if (!current) throw new NotFoundException('Service not found');
+    this.checkDeposit(
+      dto.price ?? current.price,
+      dto.depositAmount ?? current.depositAmount ?? 0,
+    );
     const updated = await this.serviceModel
-      .findByIdAndUpdate(id, { $set: dto }, { new: true })
+      .findOneAndUpdate(
+        { ...scope, updatedAt: current.get('updatedAt') },
+        { $set: dto },
+        { returnDocument: 'after', runValidators: true },
+      )
       .exec();
     if (!updated) {
-      throw new NotFoundException(`Service ${id} not found`);
+      throw new ConflictException('Service changed. Please retry.');
     }
     return updated;
   }
 
-  async remove(id: string): Promise<{ deleted: true }> {
-    const deleted = await this.serviceModel.findByIdAndDelete(id).exec();
+  async remove(user: TenantUser, id: string): Promise<{ deleted: true }> {
+    const deleted = await this.serviceModel
+      .findOneAndDelete(ownedResource(user, id))
+      .exec();
     if (!deleted) {
       throw new NotFoundException(`Service ${id} not found`);
     }
     return { deleted: true };
   }
 
-  async findById(id: string): Promise<ServiceDocument> {
-    const service = await this.serviceModel.findById(id).exec();
+  async assertAssignedServices(businessId: string, ids: string[]) {
+    const unique = [...new Set(ids.map(objectId))];
+    if (!unique.length) return;
+    const count = await this.serviceModel
+      .countDocuments({
+        businessId: referenceFilter(businessId),
+        _id: { $in: unique },
+      })
+      .exec();
+    if (count !== unique.length)
+      throw new NotFoundException('Service not found');
+  }
+
+  async findPublicById(id: string): Promise<ServiceDocument> {
+    const service = await this.serviceModel
+      .findOne({ _id: objectId(id), isActive: true })
+      .select(catalogFields)
+      .exec();
+    if (!service) throw new NotFoundException('Service not found');
+    return service;
+  }
+
+  async findForBusiness(
+    id: string,
+    businessId: string,
+    activeOnly = false,
+    session?: ClientSession,
+  ): Promise<ServiceDocument> {
+    const service = await this.serviceModel
+      .findOne(
+        {
+          _id: objectId(id),
+          businessId: referenceFilter(businessId),
+          ...(activeOnly ? { isActive: true } : {}),
+        },
+        null,
+        session ? { session } : undefined,
+      )
+      .exec();
     if (!service) {
       throw new NotFoundException(`Service ${id} not found`);
     }

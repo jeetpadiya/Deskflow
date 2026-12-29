@@ -34,10 +34,14 @@ export class TurnstileService {
       'https://challenges.cloudflare.com/turnstile/v0/siteverify',
       {
         method: 'POST',
+        signal: AbortSignal.timeout(8000),
+        redirect: 'error',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
       },
-    );
+    ).catch(() => {
+      throw new ServiceUnavailableException('Unable to verify captcha');
+    });
 
     if (!res.ok) {
       throw new ServiceUnavailableException('Unable to verify captcha');

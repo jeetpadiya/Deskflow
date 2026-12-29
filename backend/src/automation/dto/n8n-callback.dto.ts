@@ -1,14 +1,22 @@
-import { IsMongoId, IsObject, IsOptional, IsString } from 'class-validator';
+import {
+  IsMongoId,
+  IsObject,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class N8nCallbackDto {
   @IsMongoId()
   businessId: string;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   event: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsObject()
   metadata?: Record<string, unknown>;
 }
-

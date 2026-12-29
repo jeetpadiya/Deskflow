@@ -1,5 +1,6 @@
 "use client";
 
+import { businessDate } from "@/lib/business-time";
 import * as React from "react";
 import {
   Bar,
@@ -21,11 +22,12 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import type { AppointmentItem, LeadItem, ServiceItem } from "@/lib/types";
+import type { HistorySummary, ServiceItem } from "@/lib/types";
 
 interface DashboardChartsProps {
-  appointments: AppointmentItem[];
-  leads: LeadItem[];
+  timeZone: string;
+  appointments: HistorySummary;
+  leads: HistorySummary;
   services: ServiceItem[];
 }
 
@@ -55,6 +57,7 @@ const statusConfig = {
 } satisfies ChartConfig;
 
 export function DashboardCharts({
+  timeZone,
   appointments,
   leads,
   services,
@@ -63,7 +66,7 @@ export function DashboardCharts({
   const dailyData = React.useMemo(() => {
     const days: { dateKey: string; label: string; bookings: number; leads: number }[] = [];
     for (let i = 6; i >= 0; i -= 1) {
-      const d = new Date();
+      const d = new Date(businessDate(timeZone));
       d.setUTCDate(d.getUTCDate() - i);
       const dateKey = d.toISOString().slice(0, 10);
       const label = d.toLocaleDateString("en-US", {
@@ -71,23 +74,10 @@ export function DashboardCharts({
         day: "numeric",
         timeZone: "UTC",
       });
-      days.push({ dateKey, label, bookings: 0, leads: 0 });
+      days.push({ dateKey, label, bookings: appointments.daily[dateKey] ?? 0, leads: leads.daily[dateKey] ?? 0 });
     }
-
-    for (const appt of appointments) {
-      const key = appt.startTime.slice(0, 10);
-      const match = days.find((d) => d.dateKey === key);
-      if (match) match.bookings += 1;
-    }
-
-    for (const lead of leads) {
-      const key = (lead.createdAt ?? "").slice(0, 10);
-      const match = days.find((d) => d.dateKey === key);
-      if (match) match.leads += 1;
-    }
-
     return days;
-  }, [appointments, leads]);
+  }, [appointments, leads, timeZone]);
 
   // 2. Bar chart: bookings per service
   const serviceData = React.useMemo(() => {
@@ -95,13 +85,7 @@ export function DashboardCharts({
       return [{ name: "No services", bookings: 0 }];
     }
     return services.slice(0, 6).map((svc) => {
-      const count = appointments.filter((appt) => {
-        const sid =
-          typeof appt.serviceId === "object" && appt.serviceId !== null
-            ? appt.serviceId._id
-            : appt.serviceId;
-        return sid === svc._id;
-      }).length;
+      const count = appointments.service[svc._id] ?? 0;
       return {
         name: svc.name.length > 14 ? `${svc.name.slice(0, 14)}…` : svc.name,
         bookings: count,
@@ -112,9 +96,9 @@ export function DashboardCharts({
   // 3. Radar chart: booking & lead status distribution
   const radarData = React.useMemo(() => {
     const countAppt = (status: string) =>
-      appointments.filter((a) => a.status === status).length;
+      appointments.status[status] ?? 0;
     const countLead = (status: string) =>
-      leads.filter((l) => l.status === status).length;
+      leads.status[status] ?? 0;
 
     return [
       { stage: "Confirmed", count: countAppt("confirmed") },

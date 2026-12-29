@@ -51,11 +51,7 @@ export interface ServiceItem {
 }
 
 export type AppointmentStatus =
-  | "pending"
-  | "confirmed"
-  | "completed"
-  | "cancelled"
-  | "no_show";
+  "pending" | "confirmed" | "completed" | "cancelled" | "no_show";
 
 export interface PopulatedServiceRef {
   _id: string;
@@ -92,7 +88,14 @@ export interface AppointmentItem {
   startTime: string;
   endTime: string;
   status: AppointmentStatus;
-  paymentStatus?: "none" | "pending" | "paid" | "refunded";
+  paymentStatus?:
+    | "none"
+    | "pending"
+    | "paid"
+    | "refund_pending"
+    | "refund_failed"
+    | "refunded"
+    | "expired";
   depositAmount?: number;
   notes?: string;
 }
@@ -121,3 +124,14 @@ export interface AutomationLogItem {
   errorMessage?: string;
   createdAt?: string;
 }
+
+export interface HistorySummary {
+  total: number;
+  status: Record<string, number>;
+  daily: Record<string, number>;
+  service: Record<string, number>;
+}
+
+export type DashboardSummary =
+  | { appointments: HistorySummary; leads: HistorySummary; logs: number }
+  | { appointments: { total: number }; leads?: never; logs?: never };

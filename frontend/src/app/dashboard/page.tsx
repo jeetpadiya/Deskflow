@@ -18,11 +18,15 @@ import {
 } from "@phosphor-icons/react";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { ApiError, apiFetch } from "@/lib/api";
+import { visitTime } from "@/lib/business-time";
+import { useHistoryPage } from "@/components/dashboard/use-history-page";
+import { apiFetch } from "@/lib/api";
 import type {
+  DashboardSummary,
   AppointmentItem,
   AppointmentStatus,
   AutomationLogItem,
@@ -32,16 +36,9 @@ import type {
   ServiceItem,
   StaffItem,
 } from "@/lib/types";
+import { LoadingWorkspace, Workspace, WorkspaceError, WorkspaceSelector, type SessionUser, type WorkspaceProps } from "@/components/workspace/workspace";
+import { copyLink } from "@/lib/copy-link";
 import { cn } from "@/lib/utils";
-
-interface SessionUser {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-  businessId?: string;
-  staffId?: string;
-}
 
 type TabId = "overview" | "appointments" | "leads" | "services" | "automations";
 
@@ -58,19 +55,35 @@ const STAFF_TABS: { id: TabId; label: string }[] = [
   { id: "services", label: "My services" },
 ];
 
-export default function DashboardPage() {
-  const [authRequired, setAuthRequired] = React.useState(false);
-  const [loading, setLoading] = React.useState(true);
-  const [sessionUser, setSessionUser] = React.useState<SessionUser | null>(
-    null,
-  );
-  const [activeTab, setActiveTab] = React.useState<TabId>("overview");
+function allowedStatuses(appt: AppointmentItem, now: number): AppointmentStatus[] {
+  if (appt.status === "pending") {
+    return appt.paymentStatus === "paid" || (appt.paymentStatus === "none" && !appt.depositAmount)
+      ? ["confirmed", "cancelled"]
+      : ["cancelled"];
+  }
+  if (appt.status !== "confirmed") return [];
+  return new Date(appt.startTime).getTime() <= now
+    ? ["completed", "no_show", "cancelled"]
+    : ["cancelled"];
+}
 
-  const [business, setBusiness] = React.useState<Business | null>(null);
+export default function DashboardPage() {
+  return <Workspace view={Dashboard}/>;
+}
+
+function Dashboard({account:sessionUser,selected,businesses}:WorkspaceProps) {
+  const [loading, setLoading] = React.useState(true);
+  const [loadError,setLoadError] = React.useState<unknown>();
+  const [activeTab, setActiveTab] = React.useState<TabId>(sessionUser.role === "staff" ? "appointments" : "overview");
+  const [business, setBusiness] = React.useState<Business | null>(selected);
   const [services, setServices] = React.useState<ServiceItem[]>([]);
-  const [appointments, setAppointments] = React.useState<AppointmentItem[]>([]);
-  const [leads, setLeads] = React.useState<LeadItem[]>([]);
-  const [logs, setLogs] = React.useState<AutomationLogItem[]>([]);
+  const [now, setNow] = React.useState(0);
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [revision, setRevision] = React.useState(0);
+  const [summary, setSummary] = React.useState<DashboardSummary | null>(null);
 
   // Filters & search
   const [apptFilter, setApptFilter] = React.useState<AppointmentStatus | "all">(
@@ -80,10 +93,25 @@ export default function DashboardPage() {
   const [leadFilter, setLeadFilter] = React.useState<LeadStatus | "all">("all");
   const [leadSearch, setLeadSearch] = React.useState("");
 
+  const businessId = business?._id;
+  const owner = sessionUser?.role === "owner";
+  const appointments = useHistoryPage<AppointmentItem>(
+    activeTab === "appointments" && businessId ? `/api/appointments?businessId=${businessId}` : undefined,
+    revision, apptFilter, apptSearch,
+  );
+  const leads = useHistoryPage<LeadItem>(
+    owner && activeTab === "leads" && businessId ? `/api/leads?businessId=${businessId}` : undefined,
+    revision, leadFilter, leadSearch,
+  );
+  const logs = useHistoryPage<AutomationLogItem>(
+    owner && activeTab === "automations" && businessId ? `/api/automation/logs?businessId=${businessId}` : undefined,
+    revision,
+  );
+
   // Business creation form
   const [bizName, setBizName] = React.useState("");
   const [bizSlug, setBizSlug] = React.useState("");
-  const [bizTimezone, setBizTimezone] = React.useState("UTC");
+  const [bizTimezone, setBizTimezone] = React.useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [bizPhone, setBizPhone] = React.useState("");
   const [bizEmail, setBizEmail] = React.useState("");
   const [creatingBiz, setCreatingBiz] = React.useState(false);
@@ -99,88 +127,51 @@ export default function DashboardPage() {
 
   const [testingWebhook, setTestingWebhook] = React.useState(false);
 
+  const refreshSummary = React.useCallback(async (id: string) => {
+    setRevision((value) => value + 1);
+    try {
+      setSummary(await apiFetch<DashboardSummary>(`/api/dashboard/summary?businessId=${id}`));
+    } catch {
+      toast.error("Could not refresh dashboard totals.");
+    }
+  }, []);
+
   const loadWorkspaceData = React.useCallback(
-    async (selected: Business, currentUser: SessionUser | null) => {
+    async (selected: Business, currentUser: SessionUser) => {
       const id = selected._id;
-      const isStaff = currentUser?.role === "staff";
-
-      if (isStaff) {
-        const [svcData, apptData, staffProfile] = await Promise.all([
-          apiFetch<ServiceItem[]>(`/api/services?businessId=${id}`),
-          apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
-          currentUser?.staffId
-            ? apiFetch<StaffItem>(`/api/staff/${currentUser.staffId}`)
-            : Promise.resolve(null),
-        ]);
-
-        const allowedIds = staffProfile?.serviceIds ?? [];
-        const scopedServices =
-          allowedIds.length > 0
-            ? svcData.filter((svc) => allowedIds.includes(svc._id))
-            : svcData;
-
-        setServices(scopedServices);
-        setAppointments(apptData);
-        return;
-      }
-
-      const [svcData, apptData, leadData, logData] = await Promise.all([
-        apiFetch<ServiceItem[]>(
-          `/api/services?businessId=${id}&includeInactive=true`,
-        ),
-        apiFetch<AppointmentItem[]>(`/api/appointments?businessId=${id}`),
-        apiFetch<LeadItem[]>(`/api/leads?businessId=${id}`),
-        apiFetch<AutomationLogItem[]>(`/api/automation/logs?businessId=${id}`),
+      const isStaff = currentUser.role === "staff";
+      const [svcData, staffProfile] = await Promise.all([
+        apiFetch<ServiceItem[]>(`/api/services?businessId=${id}${isStaff ? "" : "&includeInactive=true"}`),
+        isStaff && currentUser.staffId
+          ? apiFetch<StaffItem>(`/api/staff/${currentUser.staffId}`)
+          : Promise.resolve(null),
+        refreshSummary(id),
       ]);
-      setServices(svcData);
-      setAppointments(apptData);
-      setLeads(leadData);
-      setLogs(logData);
+      const allowedIds = staffProfile?.serviceIds ?? [];
+      setServices(allowedIds.length > 0 ? svcData.filter((svc) => allowedIds.includes(svc._id)) : svcData);
     },
-    [],
+    [refreshSummary],
   );
 
   React.useEffect(() => {
     let active = true;
-
     async function init() {
       try {
-        const profileRes = await apiFetch<{ user: SessionUser }>(
-          "/api/auth/profile",
-        );
-        if (!active) return;
-        const currentUser = profileRes.user;
-        setSessionUser(currentUser);
-        if (currentUser.role === "staff") {
-          setActiveTab("appointments");
-        }
-
-        const businesses = await apiFetch<Business[]>("/api/businesses");
-        if (!active) return;
-        const first = businesses[0] ?? null;
-        setBusiness(first);
-        if (first) {
-          await loadWorkspaceData(first, currentUser);
-        }
+        if (selected) await loadWorkspaceData(selected,sessionUser);
+        if (active) setNow(Date.now());
       } catch (err) {
-        if (!active) return;
-        if (err instanceof ApiError && err.status === 401) {
-          setAuthRequired(true);
-        } else {
-          toast.error(
-            err instanceof Error ? err.message : "Failed to load workspace.",
-          );
-        }
+        if (active) setLoadError(err);
       } finally {
         if (active) setLoading(false);
       }
     }
-
     void init();
-    return () => {
-      active = false;
-    };
-  }, [loadWorkspaceData]);
+    return () => {active=false;};
+  }, [loadWorkspaceData,selected,sessionUser]);
+
+  function refreshWorkspace() {
+    if (business) void loadWorkspaceData(business,sessionUser).catch(()=>toast.error("Could not refresh workspace data."));
+  }
 
   async function handleCreateBusiness(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -261,23 +252,15 @@ export default function DashboardPage() {
     status: AppointmentStatus,
   ) {
     try {
-      const updated = await apiFetch<AppointmentItem>(
+      await apiFetch<AppointmentItem>(
         `/api/appointments/${id}/status`,
         {
           method: "PATCH",
           body: JSON.stringify({ status }),
         },
       );
-      setAppointments((prev) =>
-        prev.map((item) => (item._id === id ? updated : item)),
-      );
       toast.success(`Appointment marked ${status.replace("_", " ")}.`);
-      if (business && sessionUser?.role === "owner") {
-        const refreshedLogs = await apiFetch<AutomationLogItem[]>(
-          `/api/automation/logs?businessId=${business._id}`,
-        );
-        setLogs(refreshedLogs);
-      }
+      if (business) await refreshSummary(business._id);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to update appointment.",
@@ -287,13 +270,11 @@ export default function DashboardPage() {
 
   async function handleLeadStatus(id: string, status: LeadStatus) {
     try {
-      const updated = await apiFetch<LeadItem>(`/api/leads/${id}/status`, {
+      await apiFetch<LeadItem>(`/api/leads/${id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      setLeads((prev) =>
-        prev.map((item) => (item._id === id ? updated : item)),
-      );
+      if (business) await refreshSummary(business._id);
       toast.success(`Lead moved to ${status}.`);
     } catch (err) {
       toast.error(
@@ -341,7 +322,7 @@ export default function DashboardPage() {
 
     setTestingWebhook(true);
     try {
-      await apiFetch("/api/automation/test", {
+      const result = await apiFetch<AutomationLogItem>("/api/automation/test", {
         method: "POST",
         body: JSON.stringify({
           businessId: business._id,
@@ -349,11 +330,9 @@ export default function DashboardPage() {
           event: "lead.created",
         }),
       });
-      const refreshedLogs = await apiFetch<AutomationLogItem[]>(
-        `/api/automation/logs?businessId=${business._id}`,
-      );
-      setLogs(refreshedLogs);
-      toast.success("Test event dispatched to n8n.");
+      await refreshSummary(business._id);
+      if (result.status === "failed") toast.error("Test webhook failed. Check your automation configuration.");
+      else toast.success("Test event dispatched to n8n.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Test webhook failed.");
     } finally {
@@ -361,55 +340,9 @@ export default function DashboardPage() {
     }
   }
 
-  function copyPublicUrl(path: string) {
-    const full = `${window.location.origin}${path}`;
-    void navigator.clipboard.writeText(full);
-    toast.success(`Copied ${full}`);
-  }
-
-  if (loading) {
-    return (
-      <main
-        id="main-content"
-        className="mx-auto flex min-h-screen w-full max-w-[1120px] flex-col gap-6 px-4 py-12 text-white"
-      >
-        <div className="h-10 w-56 animate-pulse rounded-lg bg-[#181818]" />
-        <div className="grid gap-4 md:grid-cols-4">
-          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
-          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
-          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
-          <div className="h-28 animate-pulse rounded-3xl bg-[#181818]" />
-        </div>
-      </main>
-    );
-  }
-
-  if (authRequired) {
-    return (
-      <main
-        id="main-content"
-        className="flex min-h-screen items-center justify-center bg-[#000000] px-4 py-12 text-white"
-      >
-        <Card className="flex max-w-md flex-col items-start gap-4 p-8">
-          <h1 className="heading-4 text-white">Sign in required</h1>
-          <p className="body-6 text-[#9B9B9B]">
-            Sign in with your Deskflow account to manage appointments and
-            services.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <Button asChild size="md">
-              <Link href="/login">Sign in</Link>
-            </Button>
-            <Button asChild variant="secondary" size="md">
-              <Link href="/register">Create account</Link>
-            </Button>
-          </div>
-        </Card>
-      </main>
-    );
-  }
-
-  const isOwner = sessionUser?.role !== "staff";
+  if (loading) return <LoadingWorkspace/>;
+  if (loadError) return <WorkspaceError error={loadError}/>;
+  const isOwner = sessionUser.role === "owner";
   const visibleTabs = isOwner ? OWNER_TABS : STAFF_TABS;
 
   if (!business) {
@@ -537,11 +470,11 @@ export default function DashboardPage() {
     },
     appointments: {
       icon: <CalendarCheck size={16} weight="bold" />,
-      count: appointments.length,
+      count: summary?.appointments.total,
     },
     leads: {
       icon: <Users size={16} weight="bold" />,
-      count: leads.length,
+      count: summary?.leads?.total,
     },
     services: {
       icon: <ListChecks size={16} weight="bold" />,
@@ -549,16 +482,9 @@ export default function DashboardPage() {
     },
     automations: {
       icon: <Lightning size={16} weight="bold" />,
-      count: logs.length,
+      count: summary?.logs,
     },
   };
-
-  function handleCopyBookingUrl() {
-    if (!business) return;
-    const url = `${window.location.origin}/${business.slug}/book`;
-    void navigator.clipboard.writeText(url);
-    toast.success("Booking link copied.");
-  }
 
   return (
     <div className="min-h-screen bg-[#000000] text-white">
@@ -569,7 +495,7 @@ export default function DashboardPage() {
             <div className="flex min-w-0 items-center gap-3">
               <Link
                 href="/"
-                className="flex items-center gap-2.5 rounded-lg text-white transition-opacity hover:opacity-85"
+                className="flex min-w-0 items-center gap-2.5 rounded-lg text-white transition-opacity hover:opacity-85"
               >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#313131] bg-[#181818] text-white">
                   <CalendarCheck size={17} weight="bold" />
@@ -579,10 +505,11 @@ export default function DashboardPage() {
                 </span>
               </Link>
 
+              <WorkspaceSelector businesses={businesses} selected={business} path="/dashboard" />
               <div className="hidden items-center gap-1.5 sm:flex">
                 <button
                   type="button"
-                  onClick={handleCopyBookingUrl}
+                  onClick={()=>void copyLink(`/${business.slug}/book`)}
                   title="Copy public booking link"
                   className="caption-4 inline-flex items-center gap-1.5 rounded-md border border-[#313131] bg-[#181818] px-2.5 py-1 font-mono text-[#9B9B9B] transition-colors hover:border-[#4A4A4A] hover:text-white cursor-pointer"
                 >
@@ -618,7 +545,7 @@ export default function DashboardPage() {
               )}
               <Button asChild variant="ghost" size="sm">
                 <Link
-                  href="/settings"
+                  href={`/settings?business=${business._id}`}
                   className="inline-flex items-center gap-1.5"
                 >
                   <GearSix size={16} weight="bold" />
@@ -640,7 +567,7 @@ export default function DashboardPage() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  aria-current={active ? "page" : undefined} onClick={() => setActiveTab(tab.id)}
                   className={cn(
                     "title-4 inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-sm transition-colors duration-200 cursor-pointer",
                     active
@@ -684,7 +611,7 @@ export default function DashboardPage() {
                   <CalendarCheck size={18} weight="bold" />
                 </div>
                 <p className="heading-3 mt-2 font-mono text-white">
-                  {appointments.length}
+                  {summary?.appointments.total}
                 </p>
               </Card>
 
@@ -694,7 +621,7 @@ export default function DashboardPage() {
                   <Users size={18} weight="bold" />
                 </div>
                 <p className="heading-3 mt-2 font-mono text-white">
-                  {leads.length}
+                  {summary?.leads?.total}
                 </p>
               </Card>
 
@@ -704,7 +631,7 @@ export default function DashboardPage() {
                   <ListChecks size={18} weight="bold" />
                 </div>
                 <p className="heading-3 mt-2 font-mono text-white">
-                  {services.length}
+                  {services.filter((service) => service.isActive).length}
                 </p>
               </Card>
 
@@ -714,16 +641,17 @@ export default function DashboardPage() {
                   <Lightning size={18} weight="bold" />
                 </div>
                 <p className="heading-3 mt-2 font-mono text-white">
-                  {logs.length}
+                  {summary?.logs}
                 </p>
               </Card>
             </div>
 
-            <DashboardCharts
-              appointments={appointments}
-              leads={leads}
+            {summary?.leads && <DashboardCharts
+              timeZone={business.timezone}
+              appointments={summary.appointments}
+              leads={summary.leads}
               services={services}
-            />
+            />}
 
             <Card className="p-6">
               <div className="flex flex-col gap-4">
@@ -739,7 +667,7 @@ export default function DashboardPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => copyPublicUrl(`/${business.slug}/book`)}
+                      onClick={() => copyLink(`/${business.slug}/book`)}
                     >
                       <Copy size={14} weight="bold" />
                       <span>Copy</span>
@@ -756,7 +684,7 @@ export default function DashboardPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => copyPublicUrl(`/${business.slug}/contact`)}
+                      onClick={() => copyLink(`/${business.slug}/contact`)}
                     >
                       <Copy size={14} weight="bold" />
                       <span>Copy</span>
@@ -770,17 +698,7 @@ export default function DashboardPage() {
 
         {/* Appointments Tab */}
         {activeTab === "appointments" && (() => {
-          const query = apptSearch.trim().toLowerCase();
-          const filteredAppts = appointments.filter((appt) => {
-            if (apptFilter !== "all" && appt.status !== apptFilter) return false;
-            if (!query) return true;
-            return (
-              appt.customerName.toLowerCase().includes(query) ||
-              appt.customerEmail.toLowerCase().includes(query) ||
-              appt.customerPhone.toLowerCase().includes(query)
-            );
-          });
-
+          const filteredAppts = appointments.items;
           return (
             <Card className="p-6">
               <div className="flex flex-col gap-4">
@@ -791,6 +709,7 @@ export default function DashboardPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
                       placeholder="Search customer..."
+                      maxLength={100}
                       value={apptSearch}
                       onChange={(e) => setApptSearch(e.target.value)}
                       className="w-52"
@@ -799,7 +718,7 @@ export default function DashboardPage() {
                       size="sm"
                       variant="secondary"
                       onClick={() =>
-                        void loadWorkspaceData(business, sessionUser)
+                        refreshWorkspace()
                       }
                     >
                       <ArrowClockwise size={14} weight="bold" />
@@ -812,6 +731,7 @@ export default function DashboardPage() {
                   {(
                     [
                       "all",
+                      "pending",
                       "confirmed",
                       "completed",
                       "cancelled",
@@ -831,7 +751,7 @@ export default function DashboardPage() {
                   ))}
                 </div>
 
-                {filteredAppts.length === 0 ? (
+                {appointments.message ? <p role="status">{appointments.message}</p> : filteredAppts.length === 0 ? (
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
                     <p className="title-3 text-white">No matching appointments</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
@@ -880,7 +800,7 @@ export default function DashboardPage() {
                               {appt.customerEmail} · {appt.customerPhone}
                             </span>
                             <span className="caption-4 font-mono text-[#9B9B9B]">
-                              {new Date(appt.startTime).toLocaleString()}
+                              {visitTime(appt.startTime, business.timezone)}
                             </span>
                             {appt.notes && (
                               <p className="body-6 text-white">{appt.notes}</p>
@@ -888,31 +808,16 @@ export default function DashboardPage() {
                           </div>
 
                           <div className="flex flex-wrap gap-2">
-                            {(
-                              [
-                                "confirmed",
-                                "completed",
-                                "cancelled",
-                                "no_show",
-                              ] as const
-                            ).map((nextStatus) => (
-                              <Button
-                                key={nextStatus}
-                                size="xsm"
-                                variant={
-                                  appt.status === nextStatus
-                                    ? "default"
-                                    : "secondary"
-                                }
-                                onClick={() =>
-                                  void handleAppointmentStatus(
-                                    appt._id,
-                                    nextStatus,
-                                  )
-                                }
-                              >
-                                {nextStatus.replace("_", " ")}
-                              </Button>
+                            {allowedStatuses(appt,now).map(nextStatus=>(
+                              <ConfirmAction key={nextStatus}
+                                title={nextStatus==="cancelled" ? "Cancel this appointment?" : `Mark appointment as ${nextStatus.replace("_"," ")}?`}
+                                description={nextStatus==="cancelled" && appt.paymentStatus==="paid" ?
+                                  "This releases the slot and applies the business refund policy to the deposit." :
+                                  "This changes the booking and may send a notification to the customer."}
+                                confirm="Confirm change"
+                                onConfirm={()=>handleAppointmentStatus(appt._id,nextStatus)}>
+                                <Button size="xsm" variant="secondary">{nextStatus.replace("_"," ")}</Button>
+                              </ConfirmAction>
                             ))}
                           </div>
                         </div>
@@ -920,6 +825,7 @@ export default function DashboardPage() {
                     })}
                   </div>
                 )}
+                {appointments.controls}
               </div>
             </Card>
           );
@@ -927,17 +833,7 @@ export default function DashboardPage() {
 
         {/* Leads Tab (Owner only) */}
         {activeTab === "leads" && isOwner && (() => {
-          const query = leadSearch.trim().toLowerCase();
-          const filteredLeads = leads.filter((lead) => {
-            if (leadFilter !== "all" && lead.status !== leadFilter) return false;
-            if (!query) return true;
-            return (
-              lead.name.toLowerCase().includes(query) ||
-              (lead.email?.toLowerCase().includes(query) ?? false) ||
-              (lead.phone?.toLowerCase().includes(query) ?? false)
-            );
-          });
-
+          const filteredLeads = leads.items;
           return (
             <Card className="p-6">
               <div className="flex flex-col gap-4">
@@ -946,6 +842,7 @@ export default function DashboardPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
                       placeholder="Search lead..."
+                      maxLength={100}
                       value={leadSearch}
                       onChange={(e) => setLeadSearch(e.target.value)}
                       className="w-52"
@@ -954,7 +851,7 @@ export default function DashboardPage() {
                       size="sm"
                       variant="secondary"
                       onClick={() =>
-                        void loadWorkspaceData(business, sessionUser)
+                        refreshWorkspace()
                       }
                     >
                       <ArrowClockwise size={14} weight="bold" />
@@ -980,7 +877,7 @@ export default function DashboardPage() {
                   ))}
                 </div>
 
-                {filteredLeads.length === 0 ? (
+                {leads.message ? <p role="status">{leads.message}</p> : filteredLeads.length === 0 ? (
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
                     <p className="title-3 text-white">No matching leads</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
@@ -1042,6 +939,7 @@ export default function DashboardPage() {
                     ))}
                   </div>
                 )}
+                {leads.controls}
               </div>
             </Card>
           );
@@ -1194,16 +1092,9 @@ export default function DashboardPage() {
                             >
                               {svc.isActive ? "Pause" : "Activate"}
                             </Button>
-                            <Button
-                              type="button"
-                              size="xsm"
-                              variant="ghost"
-                              onClick={() =>
-                                void handleDeleteService(svc._id, svc.name)
-                              }
-                            >
-                              Delete
-                            </Button>
+                            <ConfirmAction title={`Delete ${svc.name}?`} description="This permanently removes the service and its details from existing bookings. Pause it to keep its history." confirm="Delete service" onConfirm={()=>handleDeleteService(svc._id,svc.name)}>
+                              <Button type="button" size="xsm" variant="ghost">Delete</Button>
+                            </ConfirmAction>
                           </div>
                         )}
                       </div>
@@ -1290,14 +1181,14 @@ export default function DashboardPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => void loadWorkspaceData(business, sessionUser)}
+                    onClick={() => refreshWorkspace()}
                   >
                     <ArrowClockwise size={14} weight="bold" />
                     <span>Refresh</span>
                   </Button>
                 </div>
 
-                {logs.length === 0 ? (
+                {logs.message ? <p role="status">{logs.message}</p> : logs.items.length === 0 ? (
                   <div className="rounded-lg border border-[#313131] bg-[#1F1F1F] p-6 text-center">
                     <p className="title-3 text-white">No automation logs yet</p>
                     <p className="body-6 mt-1 text-[#9B9B9B]">
@@ -1306,7 +1197,7 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3">
-                    {logs.map((log) => (
+                    {logs.items.map((log) => (
                       <div
                         key={log._id}
                         className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#1F1F1F] p-3"
@@ -1338,6 +1229,7 @@ export default function DashboardPage() {
                     ))}
                   </div>
                 )}
+                {logs.controls}
               </div>
             </Card>
           </div>

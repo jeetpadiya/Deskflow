@@ -1,31 +1,34 @@
 import {
-  IsOptional,
   IsString,
   IsUrl,
+  Matches,
   MaxLength,
   MinLength,
   ValidateIf,
 } from 'class-validator';
 
 export class UpdateProfileDto {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @MinLength(2)
   @MaxLength(80)
+  @Matches(/\S/)
   name?: string;
 
-  @IsOptional()
-  @ValidateIf((o: UpdateProfileDto) => o.avatarUrl !== null && o.avatarUrl !== '')
+  @ValidateIf((_, value) => value !== undefined)
+  @ValidateIf(
+    (o: UpdateProfileDto) => o.avatarUrl !== null && o.avatarUrl !== '',
+  )
   @IsString()
   @IsUrl({ require_protocol: true })
   avatarUrl?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @MaxLength(500)
   about?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @MaxLength(120)
   location?: string;

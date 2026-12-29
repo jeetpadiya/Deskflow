@@ -1,6 +1,17 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import type { TimelinePage } from '../common/timeline-page.js';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import {
+  ownedBusiness,
+  ownedResource,
+  type TenantUser,
+  referenceFilter,
+} from '../auth/tenant-access.js';
 import { AutomationService } from '../automation/automation.service.js';
 import { BusinessesService } from '../businesses/businesses.service.js';
 import { CreateLeadDto } from './dto/create-lead.dto.js';
@@ -15,10 +26,13 @@ export class LeadsService {
     private readonly automationService: AutomationService,
   ) {}
 
-  async create(dto: CreateLeadDto): Promise<LeadDocument> {
+  async create(dto: CreateLeadDto) {
+    if (!dto.email && !dto.phone)
+      throw new BadRequestException('Provide an email address or phone number');
     const business = await this.businessesService.findById(dto.businessId);
+    if (!business.isActive) throw new NotFoundException('Business not found');
     const lead = await this.leadModel.create({
-      businessId: dto.businessId,
+      businessId: business._id.toString(),
       name: dto.name,
       email: dto.email,
       phone: dto.phone,
@@ -36,23 +50,35 @@ export class LeadsService {
       message: lead.message,
     });
 
-    return lead;
+    return { _id: lead._id, status: lead.status };
   }
 
   async findByBusiness(
+    user: TenantUser,
     businessId: string,
-    status?: LeadStatus,
+    page: TimelinePage,
   ): Promise<LeadDocument[]> {
-    const filter: Record<string, unknown> = { businessId };
-    if (status) {
-      filter.status = status;
-    }
-    return this.leadModel.find(filter).sort({ createdAt: -1 }).exec();
+    const filter: Record<string, unknown> = {
+      businessId: referenceFilter(ownedBusiness(user, businessId)),
+    };
+    return this.leadModel
+      .find({ ...filter, ...page.filter })
+      .sort(page.sort)
+      .limit(page.limit + 1)
+      .exec();
   }
 
-  async updateStatus(id: string, status: LeadStatus): Promise<LeadDocument> {
+  async updateStatus(
+    user: TenantUser,
+    id: string,
+    status: LeadStatus,
+  ): Promise<LeadDocument> {
     const lead = await this.leadModel
-      .findByIdAndUpdate(id, { $set: { status } }, { new: true })
+      .findOneAndUpdate(
+        ownedResource(user, id),
+        { $set: { status } },
+        { returnDocument: 'after' },
+      )
       .exec();
     if (!lead) {
       throw new NotFoundException(`Lead ${id} not found`);

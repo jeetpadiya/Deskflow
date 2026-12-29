@@ -19,7 +19,11 @@ export class AutomationLog {
   @Prop({ type: MongooseSchema.Types.Mixed })
   payload?: Record<string, unknown>;
 
-  @Prop({ required: true, enum: ['sent', 'failed', 'callback_received'] })
+  @Prop({
+    type: String,
+    required: true,
+    enum: ['sent', 'failed', 'callback_received'],
+  })
   status: AutomationStatus;
 
   @Prop()
@@ -31,3 +35,4 @@ export class AutomationLog {
 
 export const AutomationLogSchema = SchemaFactory.createForClass(AutomationLog);
 
+AutomationLogSchema.index({ businessId: 1, createdAt: -1, _id: -1 });

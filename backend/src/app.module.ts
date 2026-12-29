@@ -1,3 +1,5 @@
+import { DashboardModule } from './dashboard/dashboard.module.js';
+import { ApiLimitsModule } from './common/api-limits.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -16,6 +18,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
 @Module({
   imports: [
+    ApiLimitsModule,
     ConfigModule.forRoot({
       isGlobal: true,
     }),
@@ -39,6 +42,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ServicesModule,
     StaffModule,
     AutomationModule,
+    DashboardModule,
     AppointmentsModule,
     LeadsModule,
   ],

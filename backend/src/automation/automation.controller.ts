@@ -1,11 +1,16 @@
+import type { Response } from 'express';
+import { TimelinePage, type TimelineQuery } from '../common/timeline-page.js';
+import { Throttle } from '@nestjs/throttler';
 import {
   Body,
   Controller,
   Get,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { CurrentUser, type TenantUser } from '../auth/tenant-access.js';
 import { JwtCookieGuard } from '../auth/jwt-cookie.guard.js';
 import { N8nApiKeyGuard } from '../common/guards/n8n-api-key.guard.js';
 import { OwnerGuard } from '../common/guards/owner.guard.js';
@@ -19,14 +24,29 @@ export class AutomationController {
 
   @Get('logs')
   @UseGuards(JwtCookieGuard, OwnerGuard)
-  findLogs(@Query('businessId') businessId: string) {
-    return this.automationService.findLogsByBusiness(businessId);
+  async findLogs(
+    @CurrentUser() user: TenantUser,
+    @Query() query: TimelineQuery,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const page = new TimelinePage(query, 'createdAt', -1, [
+      'sent',
+      'failed',
+      'callback_received',
+    ]);
+    const items = await this.automationService.findLogsByBusiness(
+      user,
+      query.businessId,
+      page,
+    );
+    return page.respond(items, response);
   }
 
   @Post('test')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @UseGuards(JwtCookieGuard, OwnerGuard)
-  sendTest(@Body() dto: TestWebhookDto) {
-    return this.automationService.sendTestWebhook(dto);
+  sendTest(@CurrentUser() user: TenantUser, @Body() dto: TestWebhookDto) {
+    return this.automationService.sendTestWebhook(user, dto);
   }
 
   @Post('callbacks')

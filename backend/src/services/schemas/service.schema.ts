@@ -32,3 +32,4 @@ export class Service {
 
 export const ServiceSchema = SchemaFactory.createForClass(Service);
 
+ServiceSchema.index({ businessId: 1, isActive: 1, name: 1 });

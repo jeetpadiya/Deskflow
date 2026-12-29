@@ -1,8 +1,14 @@
+import type { TimelinePage } from '../common/timeline-page.js';
 import { createHmac } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import {
+  ownedBusiness,
+  type TenantUser,
+  referenceFilter,
+} from '../auth/tenant-access.js';
 import type { BusinessDocument } from '../businesses/schemas/business.schema.js';
 import { N8nCallbackDto } from './dto/n8n-callback.dto.js';
 import {
@@ -42,18 +48,21 @@ export class AutomationService {
       event,
       targetUrl,
       payload,
-    });
+    }).catch(() => this.logger.error('Could not record webhook delivery'));
   }
 
-  async sendTestWebhook(params: {
-    businessId?: string;
-    targetUrl: string;
-    event: AutomationEvent;
-  }) {
-    const objectId = params.businessId
-      ? new Types.ObjectId(params.businessId)
-      : new Types.ObjectId();
+  async sendTestWebhook(
+    user: TenantUser,
+    params: {
+      businessId: string;
+      targetUrl: string;
+      event: AutomationEvent;
+    },
+  ) {
+    const objectId = new Types.ObjectId(ownedBusiness(user, params.businessId));
 
+    if (!this.allowedTarget(params.targetUrl))
+      throw new BadRequestException('Webhook destination is not allowed');
     return this.sendSignedWebhook({
       businessId: objectId,
       businessName: 'Deskflow Test Workspace',
@@ -73,18 +82,23 @@ export class AutomationService {
     return this.logModel.create({
       businessId: dto.businessId,
       event: dto.event,
-      payload: dto.metadata,
       status: 'callback_received',
     });
   }
 
   async findLogsByBusiness(
+    user: TenantUser,
     businessId: string,
+    page: TimelinePage,
   ): Promise<AutomationLogDocument[]> {
     return this.logModel
-      .find({ businessId })
-      .sort({ createdAt: -1 })
-      .limit(100)
+      .find({
+        businessId: referenceFilter(ownedBusiness(user, businessId)),
+        ...page.filter,
+      })
+      .select('businessId event status responseCode createdAt')
+      .sort(page.sort)
+      .limit(page.limit + 1)
       .exec();
   }
 
@@ -103,12 +117,21 @@ export class AutomationService {
       data: params.payload,
     });
 
-    const secret = this.configService.get<string>('N8N_WEBHOOK_SECRET') ?? '';
+    const secret = this.configService.get<string>('N8N_WEBHOOK_SECRET');
+    const log = { businessId: params.businessId, event: params.event };
+    if (!secret || !this.allowedTarget(params.targetUrl)) {
+      return this.logModel.create({
+        ...log,
+        status: 'failed',
+        errorMessage: 'Webhook configuration is invalid',
+      });
+    }
     const signature = createHmac('sha256', secret).update(body).digest('hex');
-
     try {
       const response = await fetch(params.targetUrl, {
         method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
         headers: {
           'Content-Type': 'application/json',
           'X-Deskflow-Event': params.event,
@@ -117,26 +140,45 @@ export class AutomationService {
         body,
       });
 
-      return await this.logModel.create({
-        businessId: params.businessId,
-        event: params.event,
-        targetUrl: params.targetUrl,
-        payload: params.payload,
+      await response.body?.cancel();
+      return this.logModel.create({
+        ...log,
         status: response.ok ? 'sent' : 'failed',
         responseCode: response.status,
-        errorMessage: response.ok ? undefined : response.statusText,
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`n8n webhook failed for ${params.event}: ${message}`);
-      return await this.logModel.create({
-        businessId: params.businessId,
-        event: params.event,
-        targetUrl: params.targetUrl,
-        payload: params.payload,
+    } catch {
+      this.logger.warn('Webhook delivery failed for ' + params.event);
+      return this.logModel.create({
+        ...log,
         status: 'failed',
-        errorMessage: message,
+        errorMessage: 'Webhook delivery failed',
       });
+    }
+  }
+
+  private allowedTarget(target: string): boolean {
+    const base =
+      this.configService.get<string>('N8N_WEBHOOK_BASE_URL') ??
+      'http://localhost:5678/webhook';
+    const extra =
+      this.configService.get<string>('N8N_ALLOWED_WEBHOOK_BASES') ?? '';
+    try {
+      const url = new URL(target);
+      if (
+        url.username ||
+        url.password ||
+        !['http:', 'https:'].includes(url.protocol)
+      )
+        return false;
+      return [base, ...extra.split(',')].filter(Boolean).some((value) => {
+        const allowed = new URL(value.trim());
+        return (
+          allowed.origin === url.origin &&
+          url.pathname.startsWith(allowed.pathname.replace(/\/$/, '') + '/')
+        );
+      });
+    } catch {
+      return false;
     }
   }
 

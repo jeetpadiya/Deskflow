@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { copyLink } from "@/lib/copy-link";
 import { toast } from "sonner";
 import {
   ArrowLeft,
@@ -29,6 +29,7 @@ import {
   type DeskflowTheme,
 } from "@/components/theme-provider";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -39,20 +40,8 @@ import type {
   ServiceItem,
   StaffItem,
 } from "@/lib/types";
+import { LoadingWorkspace, Workspace, WorkspaceError, WorkspaceSelector, type SessionUser, type WorkspaceProps } from "@/components/workspace/workspace";
 import { cn } from "@/lib/utils";
-
-interface ProfileUser {
-  id: string;
-  name: string;
-  businessName: string;
-  email: string;
-  role: string;
-  businessId?: string;
-  staffId?: string;
-  avatarUrl?: string | null;
-  about?: string;
-  location?: string;
-}
 
 interface CloudinarySignatureResponse {
   cloudName: string;
@@ -91,9 +80,14 @@ function getInitials(name: string): string {
 }
 
 export default function SettingsPage() {
-  const router = useRouter();
-  const [user, setUser] = React.useState<ProfileUser | null>(null);
-  const [business, setBusiness] = React.useState<Business | null>(null);
+  return <Workspace view={Settings}/>;
+}
+
+function Settings({account,selected,businesses}:WorkspaceProps) {
+  const [loadError,setLoadError] = React.useState<unknown>();
+  const [signingOut,setSigningOut]=React.useState(false);
+  const [user, setUser] = React.useState<SessionUser>(account);
+  const [business, setBusiness] = React.useState<Business | null>(selected);
   const [services, setServices] = React.useState<ServiceItem[]>([]);
   const [staffList, setStaffList] = React.useState<StaffItem[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -145,22 +139,13 @@ export default function SettingsPage() {
 
     async function loadSettings() {
       try {
-        const profileData = await apiFetch<{ user: ProfileUser }>(
-          "/api/auth/profile",
-        );
-        if (!active) return;
-        setUser(profileData.user);
-        setProfileName(profileData.user.name);
-        setProfileAbout(profileData.user.about ?? "");
-        setProfileLocation(profileData.user.location ?? "");
-
-        const businesses = await apiFetch<Business[]>("/api/businesses");
-        if (!active) return;
-        const first = businesses[0] ?? null;
-        setBusiness(first);
+        setProfileName(account.name);
+        setProfileAbout(account.about ?? "");
+        setProfileLocation(account.location ?? "");
+        const first = selected;
         setTheme(first?.theme ?? getStoredTheme());
 
-        if (first) {
+        if (first && account.role === "owner") {
           setCancelWindowHours(String(first.cancellationWindowHours ?? 12));
           if (first.theme) {
             applyTheme(first.theme);
@@ -186,8 +171,8 @@ export default function SettingsPage() {
           setServices(svcData);
           setStaffList(staffData);
         }
-      } catch {
-        if (active) setUser(null);
+      } catch (error) {
+        if (active) setLoadError(error);
       } finally {
         if (active) setLoading(false);
       }
@@ -197,7 +182,7 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [account,selected]);
 
   function toggleNewStaffService(serviceId: string) {
     setSelectedServiceIds((prev) =>
@@ -322,7 +307,11 @@ export default function SettingsPage() {
   async function handleSavePolicy(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!business) return;
-    const hours = Math.max(0, Math.floor(Number(cancelWindowHours) || 0));
+    const hours = Number(cancelWindowHours);
+    if (!cancelWindowHours.trim() || !Number.isSafeInteger(hours) || hours < 0) {
+      toast.error("Enter a whole number of hours, starting at zero.");
+      return;
+    }
 
     setSavingPolicy(true);
     try {
@@ -403,59 +392,18 @@ export default function SettingsPage() {
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", {
-      method: "POST",
-      credentials: "include",
-    });
-    toast.success("Signed out.");
-    router.push("/login");
+    setSigningOut(true);
+    try {
+      await apiFetch("/api/auth/logout",{method:"POST"});
+      window.location.replace("/login");
+    } catch {
+      setSigningOut(false);
+      toast.error("Could not sign out. Please try again.");
+    }
   }
 
-  function copyLink(path: string) {
-    const fullUrl = `${window.location.origin}${path}`;
-    void navigator.clipboard.writeText(fullUrl);
-    toast.success(`Copied ${fullUrl}`);
-  }
-
-  if (loading) {
-    return (
-      <main
-        id="main-content"
-        className="mx-auto flex min-h-screen w-full max-w-[1120px] flex-col gap-6 px-4 py-12 text-white"
-      >
-        <div className="h-8 w-44 animate-pulse rounded-lg bg-[#181818]" />
-        <div className="grid gap-6 md:grid-cols-12">
-          <div className="h-56 animate-pulse rounded-3xl bg-[#181818] md:col-span-3" />
-          <div className="h-96 animate-pulse rounded-3xl bg-[#181818] md:col-span-9" />
-        </div>
-      </main>
-    );
-  }
-
-  if (!user) {
-    return (
-      <main
-        id="main-content"
-        className="flex min-h-screen items-center justify-center bg-[#000000] px-4 py-12 text-white"
-      >
-        <Card className="flex max-w-md flex-col items-start gap-4 p-8">
-          <h1 className="heading-4 text-white">Sign in required</h1>
-          <p className="body-6 text-[#9B9B9B]">
-            Your session cookie is missing or expired. Sign in to view
-            settings.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <Button asChild size="md">
-              <Link href="/login">Sign in</Link>
-            </Button>
-            <Button asChild variant="secondary" size="md">
-              <Link href="/register">Create account</Link>
-            </Button>
-          </div>
-        </Card>
-      </main>
-    );
-  }
+  if (loading) return <LoadingWorkspace/>;
+  if (loadError) return <WorkspaceError error={loadError}/>;
 
   function openProfileModal() {
     if (!user) return;
@@ -545,7 +493,7 @@ export default function SettingsPage() {
         nextAvatarUrl = null;
       }
 
-      const updated = await apiFetch<{ user: ProfileUser }>(
+      const updated = await apiFetch<{ user: SessionUser }>(
         "/api/auth/profile",
         {
           method: "PATCH",
@@ -587,7 +535,7 @@ export default function SettingsPage() {
 
     setSavingInlineProfile(true);
     try {
-      const updated = await apiFetch<{ user: ProfileUser }>(
+      const updated = await apiFetch<{ user: SessionUser }>(
         "/api/auth/profile",
         {
           method: "PATCH",
@@ -616,7 +564,7 @@ export default function SettingsPage() {
     if (!user || !user.avatarUrl) return;
     setSavingInlineProfile(true);
     try {
-      const updated = await apiFetch<{ user: ProfileUser }>(
+      const updated = await apiFetch<{ user: SessionUser }>(
         "/api/auth/profile",
         {
           method: "PATCH",
@@ -655,7 +603,7 @@ export default function SettingsPage() {
     <div className="min-h-screen bg-[#000000] text-white">
       <header className="mx-auto flex w-full max-w-[1120px] items-center justify-between px-4 py-6">
         <Link
-          href="/dashboard"
+          href={business ? `/dashboard?business=${business._id}` : "/dashboard"}
           className="title-4 inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[#9B9B9B] transition-colors duration-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           <ArrowLeft size={16} weight="bold" />
@@ -673,7 +621,10 @@ export default function SettingsPage() {
         className="mx-auto flex w-full max-w-[1120px] flex-col gap-8 px-4 pb-16"
       >
         <div className="flex flex-col gap-2">
-          <h1 className="heading-3 text-white">Settings</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="heading-3 text-white">Settings</h1>
+            {business && <WorkspaceSelector businesses={businesses} selected={business} path="/settings" />}
+          </div>
           <p className="body-6 text-[#9B9B9B]">
             Manage your profile, team members, booking links, and security.
           </p>
@@ -780,10 +731,10 @@ export default function SettingsPage() {
                   variant="ghost"
                   size="sm"
                   className="w-full justify-start"
-                  onClick={handleLogout}
+                  onClick={handleLogout} disabled={signingOut}
                 >
                   <SignOut size={16} weight="bold" />
-                  <span>Sign out</span>
+                  <span>{signingOut ? "Signing out…" : "Sign out"}</span>
                 </Button>
               </div>
             </Card>
@@ -1518,19 +1469,9 @@ export default function SettingsPage() {
                                     >
                                       {member.isActive ? "Pause" : "Activate"}
                                     </Button>
-                                    <Button
-                                      type="button"
-                                      size="xsm"
-                                      variant="ghost"
-                                      onClick={() =>
-                                        void handleDeleteStaff(
-                                          member._id,
-                                          member.name,
-                                        )
-                                      }
-                                    >
-                                      Delete
-                                    </Button>
+                                    <ConfirmAction title={`Remove ${member.name}?`} description="This removes the team member and their access to this workspace. Pause them instead if they may return." confirm="Remove member" onConfirm={()=>handleDeleteStaff(member._id,member.name)}>
+                                      <Button type="button" size="xsm" variant="ghost">Delete</Button>
+                                    </ConfirmAction>
                                   </div>
                                 </div>
 

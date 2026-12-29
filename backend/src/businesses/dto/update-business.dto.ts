@@ -1,13 +1,16 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsEmail,
   IsIn,
   IsInt,
-  IsOptional,
   IsString,
+  IsTimeZone,
   Matches,
+  MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -17,50 +20,56 @@ import {
 } from './create-business.dto.js';
 
 export class UpdateBusinessDto {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   name?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @Matches(/^[a-z0-9-]+$/, {
     message: 'slug must contain lowercase letters, numbers, or hyphens',
   })
+  @MaxLength(80)
   slug?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @IsTimeZone()
   timezone?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @Matches(/^(?=(?:\D*\d){6})[+\d() .-]{6,32}$/)
   phone?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsEmail()
   email?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => WorkingHourDto)
+  @ArrayMaxSize(7)
   workingHours?: WorkingHourDto[];
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => N8nWebhookConfigDto)
   n8nWebhooks?: N8nWebhookConfigDto;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsInt()
   @Min(0)
   cancellationWindowHours?: number;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsIn(['dark', 'light', 'system'])
   theme?: 'dark' | 'light' | 'system';
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => EmailTemplatesConfigDto)
   emailTemplates?: EmailTemplatesConfigDto;

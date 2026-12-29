@@ -86,6 +86,9 @@ export class Business {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
   ownerId: Types.ObjectId;
 
+  @Prop({ type: Number, select: false })
+  scheduleRevision?: number;
+
   @Prop({ required: true, trim: true })
   name: string;
 

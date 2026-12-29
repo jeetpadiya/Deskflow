@@ -1,6 +1,7 @@
-import { IsDateString } from 'class-validator';
+import { IsDateString, Matches } from 'class-validator';
 
 export class RescheduleAppointmentDto {
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/T.*(?:Z|[+-]\d\d:\d\d)$/)
   startTime: string;
 }

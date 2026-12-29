@@ -8,6 +8,7 @@ import { CalendarCheck, CheckCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {validEmail,validPhone} from "@/lib/contact";
 import { apiFetch } from "@/lib/api";
 import type { Business } from "@/lib/types";
 
@@ -64,6 +65,14 @@ function PublicContactContent() {
       return;
     }
 
+    if (email.trim() && !validEmail(email)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (phone.trim() && !validPhone(phone)) {
+      setError("Enter a valid phone number.");
+      return;
+    }
     setError(null);
     setSubmitting(true);
 
@@ -137,7 +146,7 @@ function PublicContactContent() {
               <h1 className="heading-5">Request received</h1>
             </div>
             <p className="body-6 text-[#9B9B9B]">
-              {business.name} received your inquiry and will reply shortly.
+              {business.name} received your inquiry.
             </p>
             <Button asChild size="sm">
               <Link href={`/${business.slug}/book`}>Book an appointment</Link>
@@ -148,7 +157,7 @@ function PublicContactContent() {
             <div className="flex flex-col gap-1">
               <h1 className="heading-4 text-white">Request a callback</h1>
               <p className="body-6 text-[#9B9B9B]">
-                Leave your details and our team will follow up right away.
+                Enter an email address or phone number so the team can reply.
               </p>
             </div>
 
@@ -157,7 +166,7 @@ function PublicContactContent() {
                 Your name
               </label>
               <Input
-                id="lead-name"
+                id="lead-name" autoComplete="name" required maxLength={200}
                 placeholder="Maya Patel"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -169,7 +178,7 @@ function PublicContactContent() {
                 Email address
               </label>
               <Input
-                id="lead-email"
+                id="lead-email" autoComplete="email" maxLength={254}
                 type="email"
                 placeholder="maya@example.com"
                 value={email}
@@ -182,7 +191,7 @@ function PublicContactContent() {
                 Phone number
               </label>
               <Input
-                id="lead-phone"
+                id="lead-phone" type="tel" autoComplete="tel" maxLength={32}
                 placeholder="+1 555 019 4821"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
@@ -194,7 +203,7 @@ function PublicContactContent() {
                 How can we help?
               </label>
               <Input
-                id="lead-msg"
+                id="lead-msg" maxLength={2000}
                 placeholder="Looking for a quote next week"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}

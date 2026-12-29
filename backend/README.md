@@ -1,3 +1,7 @@
+# Deskflow API
+
+Read the [backend rollout and verification guide](DEPLOYMENT.md) before starting the API against existing data. It covers database requirements, Razorpay, n8n, pagination and tests.
+
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>

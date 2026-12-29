@@ -1,16 +1,19 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEmail,
   IsIn,
   IsInt,
-  IsOptional,
   IsString,
+  IsTimeZone,
   IsUrl,
   Matches,
   Max,
+  MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -21,57 +24,63 @@ export class WorkingHourDto {
   dayOfWeek: number;
 
   @IsString()
-  @Matches(/^\d{2}:\d{2}$/, { message: 'openTime must be HH:mm' })
+  @Matches(/^(?:[01]\d|2[0-3]):[0-5]\d$/, { message: 'openTime must be HH:mm' })
   openTime: string;
 
   @IsString()
-  @Matches(/^\d{2}:\d{2}$/, { message: 'closeTime must be HH:mm' })
+  @Matches(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
+    message: 'closeTime must be HH:mm',
+  })
   closeTime: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   isClosed?: boolean;
 }
 
 export class N8nWebhookConfigDto {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsUrl({ require_tld: false })
   leadCreatedUrl?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsUrl({ require_tld: false })
   appointmentBookedUrl?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsUrl({ require_tld: false })
   appointmentStatusChangedUrl?: string;
 }
 
 export class StatusEmailTemplateDto {
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   subject: string;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(5000)
   body: string;
 }
 
 export class EmailTemplatesConfigDto {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => StatusEmailTemplateDto)
   confirmed?: StatusEmailTemplateDto;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => StatusEmailTemplateDto)
   completed?: StatusEmailTemplateDto;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => StatusEmailTemplateDto)
   cancelled?: StatusEmailTemplateDto;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => StatusEmailTemplateDto)
   no_show?: StatusEmailTemplateDto;
@@ -79,49 +88,54 @@ export class EmailTemplatesConfigDto {
 
 export class CreateBusinessDto {
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   name: string;
 
   @IsString()
   @Matches(/^[a-z0-9-]+$/, {
     message: 'slug must contain lowercase letters, numbers, or hyphens',
   })
+  @MaxLength(80)
   slug: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @IsTimeZone()
   timezone?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
+  @Matches(/^(?=(?:\D*\d){6})[+\d() .-]{6,32}$/)
   phone?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsEmail()
   email?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => WorkingHourDto)
+  @ArrayMaxSize(7)
   workingHours?: WorkingHourDto[];
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => N8nWebhookConfigDto)
   n8nWebhooks?: N8nWebhookConfigDto;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsInt()
   @Min(0)
   cancellationWindowHours?: number;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsIn(['dark', 'light', 'system'])
   theme?: 'dark' | 'light' | 'system';
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @ValidateNested()
   @Type(() => EmailTemplatesConfigDto)
   emailTemplates?: EmailTemplatesConfigDto;
 }
-
