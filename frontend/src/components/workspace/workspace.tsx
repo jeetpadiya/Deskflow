@@ -65,20 +65,32 @@ function WorkspaceLoader({id, view:View}: {id:string | null; view:View}) {
   const [attempt,setAttempt] = React.useState(0);
 
   React.useEffect(() => {
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
+    let active = true;
     async function load() {
-      const {user} = await apiFetch<{user:SessionUser}>("/api/auth/profile",options);
-      if (user.role !== "owner" && user.role !== "staff") throw new ApiError("Invalid account",401);
-      const businesses = await apiFetch<Business[]>("/api/businesses",options);
+      const { user } = await apiFetch<{ user: SessionUser }>("/api/auth/profile");
+      if (!active) return;
+      if (user.role !== "owner" && user.role !== "staff") {
+        throw new ApiError("Invalid account", 401);
+      }
+      const businesses = await apiFetch<Business[]>("/api/businesses");
+      if (!active) return;
       if (!Array.isArray(businesses)) throw new Error("Invalid workspace list");
-      const selected = id === null ? businesses[0] : businesses.find(item => item._id === id);
-      if (id !== null && !selected) throw new ApiError("Unknown workspace",404);
-      if (!controller.signal.aborted) setData({account:user,businesses,selected:selected ?? null});
+      const selected =
+        id === null
+          ? businesses[0]
+          : businesses.find((item) => item._id === id);
+      if (id !== null && !selected) throw new ApiError("Unknown workspace", 404);
+      if (active) {
+        setData({ account: user, businesses, selected: selected ?? null });
+      }
     }
-    void load().catch(err=>{ if (!controller.signal.aborted) setError(err); });
-    return () => controller.abort();
-  },[id,attempt]);
+    void load().catch((err) => {
+      if (active) setError(err);
+    });
+    return () => {
+      active = false;
+    };
+  }, [id, attempt]);
   if (error) return <WorkspaceError error={error} retry={()=>{setError(undefined);setAttempt(n=>n+1)}}/>;
   return data ? <View {...data}/> : <LoadingWorkspace/>;
 }

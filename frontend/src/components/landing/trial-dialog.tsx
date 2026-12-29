@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,6 +17,7 @@ interface TrialDialogProps {
 }
 
 export function TrialDialog({ open, onOpenChange }: TrialDialogProps) {
+  const router = useRouter();
   const [businessName, setBusinessName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -40,16 +41,15 @@ export function TrialDialog({ open, onOpenChange }: TrialDialogProps) {
 
     setError(null);
     setSubmitting(true);
-
-    window.setTimeout(() => {
-      setSubmitting(false);
-      onOpenChange(false);
-      toast.success(`Trial workspace ready for ${trimmedName}`, {
-        description: `Setup link sent to ${trimmedEmail}.`,
-      });
-      setBusinessName("");
-      setEmail("");
-    }, 450);
+    const params = new URLSearchParams({
+      businessName: trimmedName,
+      email: trimmedEmail,
+    });
+    onOpenChange(false);
+    setBusinessName("");
+    setEmail("");
+    setSubmitting(false);
+    router.push(`/register?${params.toString()}`);
   }
 
   return (

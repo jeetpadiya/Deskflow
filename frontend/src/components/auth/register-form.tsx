@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { ArrowLeft, CalendarCheck } from "@phosphor-icons/react";
@@ -17,9 +17,14 @@ interface RegisterFormProps {
 
 export function RegisterForm({ siteKey }: RegisterFormProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [name, setName] = React.useState("");
-  const [businessName, setBusinessName] = React.useState("");
-  const [email, setEmail] = React.useState("");
+  const [businessName, setBusinessName] = React.useState(
+    () => searchParams.get("businessName") ?? "",
+  );
+  const [email, setEmail] = React.useState(
+    () => searchParams.get("email") ?? "",
+  );
   const [password, setPassword] = React.useState("");
   const [captchaToken, setCaptchaToken] = React.useState("");
   const [resetSignal, setResetSignal] = React.useState(0);

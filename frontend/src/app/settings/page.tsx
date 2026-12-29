@@ -39,6 +39,7 @@ import type {
   EmailTemplatesConfig,
   ServiceItem,
   StaffItem,
+  WorkingHour,
 } from "@/lib/types";
 import { LoadingWorkspace, Workspace, WorkspaceError, WorkspaceSelector, type SessionUser, type WorkspaceProps } from "@/components/workspace/workspace";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,38 @@ interface CloudinarySignatureResponse {
   signature: string;
 }
 
-type SettingsSection = "general" | "profile" | "team" | "booking" | "policy";
+type SettingsSection =
+  | "general"
+  | "profile"
+  | "team"
+  | "hours"
+  | "booking"
+  | "policy";
+
+const WEEKDAYS: { dayOfWeek: number; label: string }[] = [
+  { dayOfWeek: 1, label: "Monday" },
+  { dayOfWeek: 2, label: "Tuesday" },
+  { dayOfWeek: 3, label: "Wednesday" },
+  { dayOfWeek: 4, label: "Thursday" },
+  { dayOfWeek: 5, label: "Friday" },
+  { dayOfWeek: 6, label: "Saturday" },
+  { dayOfWeek: 0, label: "Sunday" },
+];
+
+function normalizeWorkingHours(hours?: WorkingHour[]): WorkingHour[] {
+  const byDay = new Map((hours ?? []).map((item) => [item.dayOfWeek, item]));
+  return WEEKDAYS.map(({ dayOfWeek }) => {
+    const existing = byDay.get(dayOfWeek);
+    if (existing) return { ...existing };
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+    return {
+      dayOfWeek,
+      openTime: "09:00",
+      closeTime: "17:00",
+      isClosed: isWeekend,
+    };
+  });
+}
 
 const DEFAULT_TEMPLATES: Required<EmailTemplatesConfig> = {
   confirmed: {
@@ -134,6 +166,12 @@ function Settings({account,selected,businesses}:WorkspaceProps) {
   const [cancelWindowHours, setCancelWindowHours] = React.useState("12");
   const [savingPolicy, setSavingPolicy] = React.useState(false);
 
+  // Working hours form
+  const [workingHours, setWorkingHours] = React.useState<WorkingHour[]>(() =>
+    normalizeWorkingHours(),
+  );
+  const [savingHours, setSavingHours] = React.useState(false);
+
   React.useEffect(() => {
     let active = true;
 
@@ -147,6 +185,7 @@ function Settings({account,selected,businesses}:WorkspaceProps) {
 
         if (first && account.role === "owner") {
           setCancelWindowHours(String(first.cancellationWindowHours ?? 12));
+          setWorkingHours(normalizeWorkingHours(first.workingHours));
           if (first.theme) {
             applyTheme(first.theme);
           }
@@ -301,6 +340,55 @@ function Settings({account,selected,businesses}:WorkspaceProps) {
       toast.error(
         err instanceof Error ? err.message : "Failed to remove team member.",
       );
+    }
+  }
+
+  function updateWorkingDay(
+    dayOfWeek: number,
+    patch: Partial<WorkingHour>,
+  ) {
+    setWorkingHours((prev) =>
+      prev.map((day) =>
+        day.dayOfWeek === dayOfWeek ? { ...day, ...patch } : day,
+      ),
+    );
+  }
+
+  async function handleSaveWorkingHours(
+    event: React.FormEvent<HTMLFormElement>,
+  ) {
+    event.preventDefault();
+    if (!business) return;
+
+    const invalid = workingHours.find(
+      (day) => !day.isClosed && day.openTime >= day.closeTime,
+    );
+    if (invalid) {
+      const label =
+        WEEKDAYS.find((d) => d.dayOfWeek === invalid.dayOfWeek)?.label ??
+        "Selected day";
+      toast.error(`${label}: closing time must be after opening time.`);
+      return;
+    }
+
+    setSavingHours(true);
+    try {
+      const updated = await apiFetch<Business>(
+        `/api/businesses/${business._id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ workingHours }),
+        },
+      );
+      setBusiness(updated);
+      setWorkingHours(normalizeWorkingHours(updated.workingHours));
+      toast.success("Working hours saved.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save working hours.",
+      );
+    } finally {
+      setSavingHours(false);
     }
   }
 
@@ -593,6 +681,7 @@ function Settings({account,selected,businesses}:WorkspaceProps) {
     { id: "profile", label: "Profile", icon: UserCircle },
     { id: "general", label: "General", icon: SlidersHorizontal },
     { id: "team", label: "Team and staff", icon: Users, ownerOnly: true },
+    { id: "hours", label: "Working hours", icon: Clock, ownerOnly: true },
     { id: "booking", label: "Booking links", icon: LinkSimple },
     { id: "policy", label: "Cancellation policy", icon: Clock, ownerOnly: true },
   ];
@@ -1521,6 +1610,116 @@ function Settings({account,selected,businesses}:WorkspaceProps) {
                   </>
                 )}
               </div>
+            )}
+
+            {activeSection === "hours" && isOwner && (
+              <Card className="p-6">
+                {!business ? (
+                  <div className="flex flex-col items-start gap-3">
+                    <h2 className="heading-5 text-white">
+                      Create your workspace first
+                    </h2>
+                    <p className="body-6 text-[#9B9B9B]">
+                      Set up your business workspace in the dashboard before
+                      configuring weekly hours.
+                    </p>
+                    <Button asChild size="sm">
+                      <Link href="/dashboard">Open dashboard</Link>
+                    </Button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSaveWorkingHours}
+                    className="flex flex-col gap-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-col gap-1">
+                        <h2 className="heading-5 text-white">Working hours</h2>
+                        <p className="body-6 text-[#9B9B9B]">
+                          Set when customers can book appointments ({business.timezone}).
+                        </p>
+                      </div>
+                      <Button type="submit" size="sm" disabled={savingHours}>
+                        {savingHours ? "Saving..." : "Save hours"}
+                      </Button>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5">
+                      {WEEKDAYS.map(({ dayOfWeek, label }) => {
+                        const day =
+                          workingHours.find((d) => d.dayOfWeek === dayOfWeek) ?? {
+                            dayOfWeek,
+                            openTime: "09:00",
+                            closeTime: "17:00",
+                            isClosed: false,
+                          };
+                        return (
+                          <div
+                            key={dayOfWeek}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#313131] bg-[#1F1F1F] px-4 py-3"
+                          >
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateWorkingDay(dayOfWeek, {
+                                    isClosed: !day.isClosed,
+                                  })
+                                }
+                                className={cn(
+                                  "w-16 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                                  day.isClosed
+                                    ? "border-[#313131] bg-[#181818] text-[#9B9B9B]"
+                                    : "border-white bg-white text-black",
+                                )}
+                              >
+                                {day.isClosed ? "Closed" : "Open"}
+                              </button>
+                              <span className="title-4 w-24 text-white">
+                                {label}
+                              </span>
+                            </div>
+
+                            {day.isClosed ? (
+                              <span className="caption-4 font-mono text-[#9B9B9B]">
+                                Unavailable
+                              </span>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="time"
+                                  aria-label={`${label} opening time`}
+                                  value={day.openTime}
+                                  onChange={(e) =>
+                                    updateWorkingDay(dayOfWeek, {
+                                      openTime: e.target.value,
+                                    })
+                                  }
+                                  className="h-9 rounded-lg border border-[#313131] bg-[#181818] px-2.5 font-mono text-sm text-white outline-none focus:border-[#4A4A4A]"
+                                />
+                                <span className="text-xs text-[#9B9B9B]">
+                                  to
+                                </span>
+                                <input
+                                  type="time"
+                                  aria-label={`${label} closing time`}
+                                  value={day.closeTime}
+                                  onChange={(e) =>
+                                    updateWorkingDay(dayOfWeek, {
+                                      closeTime: e.target.value,
+                                    })
+                                  }
+                                  className="h-9 rounded-lg border border-[#313131] bg-[#181818] px-2.5 font-mono text-sm text-white outline-none focus:border-[#4A4A4A]"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </form>
+                )}
+              </Card>
             )}
 
             {activeSection === "booking" && (

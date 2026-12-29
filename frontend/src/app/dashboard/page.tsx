@@ -15,6 +15,7 @@ import {
   Plus,
   SquaresFour,
   Users,
+  X,
 } from "@phosphor-icons/react";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { Badge } from "@/components/ui/badge";
@@ -77,6 +78,15 @@ function Dashboard({account:sessionUser,selected,businesses}:WorkspaceProps) {
   const [activeTab, setActiveTab] = React.useState<TabId>(sessionUser.role === "staff" ? "appointments" : "overview");
   const [business, setBusiness] = React.useState<Business | null>(selected);
   const [services, setServices] = React.useState<ServiceItem[]>([]);
+  const [editingService, setEditingService] =
+    React.useState<ServiceItem | null>(null);
+  const [editSvcName, setEditSvcName] = React.useState("");
+  const [editSvcDuration, setEditSvcDuration] = React.useState("30");
+  const [editSvcBuffer, setEditSvcBuffer] = React.useState("0");
+  const [editSvcPrice, setEditSvcPrice] = React.useState("0");
+  const [editSvcDeposit, setEditSvcDeposit] = React.useState("0");
+  const [editSvcDesc, setEditSvcDesc] = React.useState("");
+  const [savingSvcEdit, setSavingSvcEdit] = React.useState(false);
   const [now, setNow] = React.useState(0);
   React.useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -280,6 +290,54 @@ function Dashboard({account:sessionUser,selected,businesses}:WorkspaceProps) {
       toast.error(
         err instanceof Error ? err.message : "Failed to update lead.",
       );
+    }
+  }
+
+  function openEditService(svc: ServiceItem) {
+    setEditingService(svc);
+    setEditSvcName(svc.name);
+    setEditSvcDuration(String(svc.durationMinutes));
+    setEditSvcBuffer(String(svc.bufferMinutes));
+    setEditSvcPrice(String(svc.price));
+    setEditSvcDeposit(String(svc.depositAmount ?? 0));
+    setEditSvcDesc(svc.description ?? "");
+  }
+
+  async function handleUpdateService(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingService) return;
+    if (editSvcName.trim().length < 2) {
+      toast.error("Enter a service name.");
+      return;
+    }
+
+    setSavingSvcEdit(true);
+    try {
+      const updated = await apiFetch<ServiceItem>(
+        `/api/services/${editingService._id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: editSvcName.trim(),
+            description: editSvcDesc.trim(),
+            durationMinutes: Math.max(5, Number(editSvcDuration) || 30),
+            bufferMinutes: Math.max(0, Number(editSvcBuffer) || 0),
+            price: Math.max(0, Number(editSvcPrice) || 0),
+            depositAmount: Math.max(0, Number(editSvcDeposit) || 0),
+          }),
+        },
+      );
+      setServices((prev) =>
+        prev.map((item) => (item._id === updated._id ? updated : item)),
+      );
+      setEditingService(null);
+      toast.success(`Service "${updated.name}" updated.`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update service.",
+      );
+    } finally {
+      setSavingSvcEdit(false);
     }
   }
 
@@ -1088,6 +1146,14 @@ function Dashboard({account:sessionUser,selected,businesses}:WorkspaceProps) {
                               type="button"
                               size="xsm"
                               variant="secondary"
+                              onClick={() => openEditService(svc)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xsm"
+                              variant="secondary"
                               onClick={() => void handleToggleService(svc)}
                             >
                               {svc.isActive ? "Pause" : "Activate"}
@@ -1235,6 +1301,128 @@ function Dashboard({account:sessionUser,selected,businesses}:WorkspaceProps) {
           </div>
         )}
       </main>
+
+      {editingService && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-service-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-[#313131] bg-[#181818] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 id="edit-service-title" className="heading-5 text-white">
+                Edit service
+              </h2>
+              <button
+                type="button"
+                onClick={() => !savingSvcEdit && setEditingService(null)}
+                disabled={savingSvcEdit}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-[#9B9B9B] transition-colors hover:bg-[#272727] hover:text-white cursor-pointer"
+              >
+                <X size={18} weight="bold" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleUpdateService}
+              className="mt-5 flex flex-col gap-4"
+            >
+              <div className="flex flex-col gap-2">
+                <label htmlFor="edit-svc-name" className="title-4 text-white">
+                  Service name
+                </label>
+                <Input
+                  id="edit-svc-name"
+                  value={editSvcName}
+                  onChange={(e) => setEditSvcName(e.target.value)}
+                  required
+                  minLength={2}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="edit-svc-dur" className="title-5 text-white">
+                    Minutes
+                  </label>
+                  <Input
+                    id="edit-svc-dur"
+                    type="number"
+                    min={5}
+                    value={editSvcDuration}
+                    onChange={(e) => setEditSvcDuration(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="edit-svc-buf" className="title-5 text-white">
+                    Buffer
+                  </label>
+                  <Input
+                    id="edit-svc-buf"
+                    type="number"
+                    min={0}
+                    value={editSvcBuffer}
+                    onChange={(e) => setEditSvcBuffer(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="edit-svc-price" className="title-5 text-white">
+                    Price (₹)
+                  </label>
+                  <Input
+                    id="edit-svc-price"
+                    type="number"
+                    min={0}
+                    value={editSvcPrice}
+                    onChange={(e) => setEditSvcPrice(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="edit-svc-dep" className="title-5 text-white">
+                    Deposit (₹)
+                  </label>
+                  <Input
+                    id="edit-svc-dep"
+                    type="number"
+                    min={0}
+                    value={editSvcDeposit}
+                    onChange={(e) => setEditSvcDeposit(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label htmlFor="edit-svc-desc" className="title-4 text-white">
+                  Description
+                </label>
+                <Input
+                  id="edit-svc-desc"
+                  placeholder="Standard checkup and polish"
+                  value={editSvcDesc}
+                  onChange={(e) => setEditSvcDesc(e.target.value)}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setEditingService(null)}
+                  disabled={savingSvcEdit}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={savingSvcEdit}>
+                  {savingSvcEdit ? "Saving..." : "Save changes"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
